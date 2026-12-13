@@ -1,0 +1,8 @@
+#!/bin/sh
+trap 'exit 0' TERM
+if [ "$(id -u)" != 0 ]; then
+	sudo -n /usr/local/sbin/poweroff "$@"
+	exit
+fi
+kill -USR1 1
+sleep 10

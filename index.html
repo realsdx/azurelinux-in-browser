@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Azure Linux 4.0 in the Browser (unkernel)</title>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <span class="dot" id="status-dot"></span>
+        <h1>Azure Linux 4.0</h1>
+        <span class="badge">aarch64 · unkernel wasm</span>
+      </div>
+      <div class="meta">
+        <span id="status-text">Initializing…</span>
+        <span class="sep">|</span>
+        <span id="stats-text"></span>
+      </div>
+      <div class="actions">
+        <button id="btn-info" title="Run quick system inspection commands">Inspect</button>
+        <button id="btn-reboot" title="Reboot the VM">Reboot</button>
+        <button id="btn-reset" class="danger" title="Erase persistent data disk and reboot fresh">Reset Disk</button>
+      </div>
+    </header>
+
+    <main class="stage">
+      <div id="terminal"></div>
+    </main>
+
+    <footer class="statusbar">
+      <span>Network: <strong id="net-status">local Wisp proxy (/wisp/)</strong></span>
+      <span>Storage: <strong id="disk-status">checking…</strong></span>
+      <span class="hint">Try: <code>cat /etc/os-release</code> · <code>openssl list -providers</code> · <code>dnf info bash --cacheonly</code> · <code>dnf install -y jq</code></span>
+    </footer>
+
+    <script type="module" src="/web/main.ts"></script>
+  </body>
+</html>

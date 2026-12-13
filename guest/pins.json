@@ -1,0 +1,28 @@
+{
+  "distro": "azurelinux",
+  "version": "4.0",
+  "arch": "aarch64",
+  "oci": {
+    "registry": "https://mcr.microsoft.com",
+    "repository": "azurelinux/core",
+    "tag": "4",
+    "manifestDigest": "sha256:39504c2536525fab1d58a607b21d64a6b9addd79bfce0e497b95d982b31b5f0b",
+    "layerDigest": "sha256:a8fe06a0535b6c96d68554f884d3bcc4ad0fb6ed5bb748c3bb2667ab6cbda6d8",
+    "layerSize": 29606618
+  },
+  "bakePackages": [
+    "sudo",
+    "iproute",
+    "procps-ng",
+    "less",
+    "vim-minimal",
+    "tar",
+    "gzip",
+    "xz",
+    "zstd",
+    "which",
+    "libatomic",
+    "ncurses",
+    "openssl"
+  ]
+}

@@ -1,0 +1,2 @@
+# unkernel: the image's default user is its administrator.
+user ALL=(ALL:ALL) NOPASSWD: ALL

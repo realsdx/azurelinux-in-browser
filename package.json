@@ -1,0 +1,28 @@
+{
+  "name": "exp-unkernel-azlinux",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Experimental Azure Linux 4.0 (aarch64) running in the browser on unkernel's Linux-in-Wasm kernel",
+  "scripts": {
+    "build:image": "node scripts/build-image.mjs",
+    "build:image:minimal": "node scripts/build-image.mjs --minimal",
+    "cli": "node scripts/cli.mjs",
+    "test": "node scripts/smoke-test.mjs",
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@wterm/dom": "^0.6.1",
+    "unkernel": "^0.3.0-261211-8c60aa6"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/ws": "^8.18.1",
+    "typescript": "^5.8.3",
+    "vite": "^7.0.0",
+    "ws": "^8.18.2"
+  }
+}
