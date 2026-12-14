@@ -74,14 +74,21 @@ Pick any container host (Fly.io, Railway, Render, Docker/VPS) — see [`wisp/REA
 
    *(If you serve the EROFS image from a separate R2 custom domain such as `https://cdn.yourdomain.com/distros`, also set `VITE_DISTRO_BASE_URL="https://cdn.yourdomain.com/distros"` and enable CORS on that R2 bucket for `GET`/`HEAD` + `Range`.)*
 
-2. Deploy `dist-web/` to Cloudflare Pages or Workers Static Assets with these response headers (required for `SharedArrayBuffer` SMP workers and OPFS):
+2. Deploy `dist-web/` to Cloudflare Pages or Workers Static Assets. `public/_headers` is automatically copied into `dist-web/_headers` to set the required isolation headers (`Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`).
 
-   ```text
-   Cross-Origin-Opener-Policy: same-origin
-   Cross-Origin-Embedder-Policy: require-corp
+3. Upload `dist/distros.json` (`Cache-Control: no-cache`) and `dist/azurelinux.erofs` (under the `hashedFile` name from `dist/distros.json`, with `Cache-Control: public, max-age=31536000, immutable`) to an R2 bucket attached to a custom domain (e.g. `cdn.yourdomain.com`), and add this CORS policy to the R2 bucket so `unkernel`'s cross-origin `Range` requests can read `Content-Range` and `ETag`:
+
+   ```json
+   [
+     {
+       "AllowedOrigins": ["https://azl.yourdomain.com"],
+       "AllowedMethods": ["GET", "HEAD"],
+       "AllowedHeaders": ["Range", "If-None-Match", "If-Modified-Since", "Cache-Control"],
+       "ExposeHeaders": ["Content-Range", "Content-Length", "Accept-Ranges", "ETag", "Last-Modified"],
+       "MaxAgeSeconds": 86400
+     }
+   ]
    ```
-
-3. Upload `dist/distros.json` (`Cache-Control: no-cache`) and `dist/azurelinux.erofs` (under the `hashedFile` name in `dist/distros.json`, with `Cache-Control: public, max-age=31536000, immutable` and `Accept-Ranges: bytes`) to R2 so they are served at `/distros/` (or your `VITE_DISTRO_BASE_URL`).
 
 ---
 
