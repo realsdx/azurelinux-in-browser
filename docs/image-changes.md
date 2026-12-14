@@ -5,16 +5,16 @@ No Azure Linux binaries are patched or recompiled — every change below is conf
 
 ## 1. Startup & Shutdown (`guest/rootfs/`)
 
-- **`/usr/local/sbin/kw-init` and `/usr/sbin/init` symlink** — Container images have no init system. `unkernel` needs a PID 1 script to run its startup hooks (`/usr/lib/kw/rc`, `/usr/lib/kw/net`), start the login shell on `/dev/hvc0`, and run `kwbox tty serve` so the host/browser can run commands. Uses `/run/kw-lower/bin/busybox setsid` because the base container does not include `util-linux`.
+- **`/usr/local/sbin/kw-init` and `/usr/sbin/init` symlink** — Container images have no init system. `unkernel` needs a PID 1 script to run its startup hooks (`/usr/lib/kw/rc`, `/usr/lib/kw/net`), start the login shell on `/dev/hvc0`, and run `kwbox tty serve` so the host/browser can run commands. Uses `/run/kw-lower/bin/busybox setsid` because the base container does not include `util-linux`. Also mounts an empty read-only `tmpfs` over `/usr/lib/kw/bin` to hide `unkernel`'s auto-download shims (`node`, `npm`, `bun`, `uv`, etc.) so only Azure Linux packages run.
 - **`/usr/local/sbin/poweroff`, `reboot`, `halt`** — Sends `SIGUSR1`/`SIGUSR2` to `kw-init` so shutting down flushes the persistent disk cleanly before stopping the VM.
 - **`/usr/lib/kw-distro` and `/usr/lib/kw-image`** — Tells `unkernel` the distro name (`azurelinux`) and image version hash so it can save persistent changes under `/data/distros/azurelinux/`.
 - **`/etc/hostname` and `/etc/hosts`** — Sets the machine hostname to `azurelinux` and maps `localhost`.
 
 ## 2. Packages & `dnf5` Cache (`guest/pins.json`, `scripts/build-image.mjs`)
 
-- **Installed 13 stock Azure Linux RPMs (+ 19 dependencies → 114 total)**:
-  `sudo`, `iproute`, `procps-ng`, `less`, `vim-minimal`, `tar`, `gzip`, `xz`, `zstd`, `which`, `libatomic`, `ncurses`, `openssl`.
-  Needed for a usable interactive shell, passwordless `sudo`, `ip`/`ps` tools, archive tools, `openssl` CLI, and `unkernel`'s Node/Bun shims (`libatomic`). Also upgrades `openssl-libs` and imports Microsoft's RPM GPG key.
+- **Installed 13 stock Azure Linux RPMs (+ dependencies)**:
+  `sudo`, `iproute`, `procps-ng`, `less`, `vim-minimal`, `tar`, `gzip`, `xz`, `zstd`, `which`, `gawk`, `ncurses`, `openssl`.
+  Needed for a usable interactive shell, passwordless `sudo`, `ip`/`ps`/`awk` tools, archive tools, and the `openssl` CLI. Also upgrades `openssl-libs` and imports Microsoft's RPM GPG key.
 - **`/etc/dnf/dnf.conf`** — Turns off weak deps (`install_weak_deps=False`), skips optional metadata (`optional_metadata_types=`, avoiding the 534 MiB uncompressed `filelists.xml`), disables keeping `.rpm` files (`keepcache=False`), and extends `metadata_expire=14d` so `dnf5` stays fast and light in the browser. Stock `/etc/yum.repos.d/*.repo` files are untouched.
 - **Kept `/var/cache/libdnf5/` in the image** — Pre-bakes the parsed `libsolv` package database (`azurelinux-base.solv`) so `dnf5` does not have to download and parse ~288 MiB of XML on first use in the browser.
 - **Refreshed `/etc/ld.so.cache` and compacted `rpmdb.sqlite`** — Runs `ldconfig` after installing the extra RPMs and `VACUUM` on the RPM SQLite database to remove dead pages from package upgrades (no behavioral change).
@@ -26,7 +26,8 @@ No Azure Linux binaries are patched or recompiled — every change below is conf
 - **`/etc/sudoers.d/kw-user` (mode `0440`)** — Lets `user` run `sudo` without a password (needed for `dnf` and `poweroff`).
 - **`/etc/profile.d/kw-prompt.sh`** — Sets the prompt and runs `history -a` after each command so shell history is saved even if the browser tab is closed.
 - **`/etc/profile.d/kw-dnf.sh`** — Aliases `dnf`, `dnf5`, `tdnf`, and `yum` to run with `sudo` for non-root interactive shells.
-- **`/etc/bashrc` (appended 1 line)** — Sources `/usr/lib/kw/shrc` so non-login shells also get `unkernel`'s `PATH` and tool shims.
+- **`/etc/profile.d/kw-zz-noshim.sh`** — Removes `/usr/lib/kw/bin` from `PATH` in login and interactive shells so `unkernel`'s auto-download tool shims are not exposed.
+- **`/etc/bashrc` (appended 1 line)** — Sources `/usr/lib/kw/shrc` so non-login shells also get the prompt, `dnf` alias, and clean `PATH`.
 
 ## 4. Filesystem Packaging (`scripts/mktree.py`, `scripts/build-image.mjs`)
 

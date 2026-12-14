@@ -65,6 +65,15 @@ try {
   const sudoId = await runCheck("passwordless sudo", "sudo", ["-n", "id"]);
   assert(sudoId.stdout.includes("uid=0(root)"), `expected root via sudo, got: ${sudoId.stdout}`);
 
+  const noShims = await runCheck("unkernel auto-download shims disabled", "bash", [
+    "-lc",
+    `case ":$PATH:" in *:/usr/lib/kw/bin:*) exit 1;; esac; ! command -v node >/dev/null 2>&1 && ! command -v npm >/dev/null 2>&1`,
+  ]);
+  assert(noShims.exitCode === 0, "expected unkernel shims to be absent from PATH");
+
+  const awkOut = await runCheck("gawk / awk available", "sh", ["-c", `printf 'azure linux 4\n' | awk '{print $1, $3}'`]);
+  assert(awkOut.stdout.trim() === "azure 4", `unexpected awk output: ${awkOut.stdout}`);
+
   const ossl = await runCheck(
     "OpenSSL + SymCrypt provider + crypto",
     "bash",

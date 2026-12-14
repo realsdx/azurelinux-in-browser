@@ -32,7 +32,6 @@ const btnReset = document.getElementById("btn-reset") as HTMLButtonElement;
 const params = new URLSearchParams(location.search);
 const memMiB = Number(params.get("mem") ?? 1024);
 const useWorker = params.get("worker") !== "0" && self.crossOriginIsolated;
-const usePersist = params.get("data") !== "0";
 const useNet = params.get("net") !== "0";
 const zramParam = params.get("zram") ?? (memMiB <= 512 ? "50%" : "");
 const requestedCpus = Number(
@@ -111,7 +110,7 @@ async function boot() {
     for (const chunk of earlyOutput) term.write(chunk);
     earlyOutput.length = 0;
   });
-  const opfsPromise = usePersist && useWorker ? opfsAvailable() : Promise.resolve(false);
+  const opfsPromise = useWorker ? opfsAvailable() : Promise.resolve(false);
   const distroPromise = resolveDistroUrl();
 
   const [support, canOpfs, distro] = await Promise.all([supportPromise, opfsPromise, distroPromise]);
@@ -137,11 +136,9 @@ async function boot() {
 
     const vmPromise = (async () => {
       if (useWorker) {
-        diskStatus.textContent = usePersist
-          ? canOpfs
-            ? "OPFS persistent (/data)"
-            : "IndexedDB persistent (/data)"
-          : "ephemeral RAM (?data=0)";
+        diskStatus.textContent = canOpfs
+          ? "OPFS persistent (/data)"
+          : "IndexedDB persistent (/data)";
 
         return createKernel({
           worker: true,
@@ -149,16 +146,14 @@ async function boot() {
           memoryMiB: memMiB,
           distro: distroSpec,
           ...(extraCmdline ? { cmdline: `console=hvc0 rdinit=/init ${extraCmdline}` } : {}),
-          disks: usePersist
-            ? [
-                {
-                  kind: "data",
-                  name: DATA_DISK_NAME,
-                  template: "bundled",
-                  backend: canOpfs ? "opfs" : "idb",
-                },
-              ]
-            : [],
+          disks: [
+            {
+              kind: "data",
+              name: DATA_DISK_NAME,
+              template: "bundled",
+              backend: canOpfs ? "opfs" : "idb",
+            },
+          ],
           net: useNet
             ? {
                 kind: "net",
@@ -173,11 +168,11 @@ async function boot() {
       const mod = await loadKernelModule(bundledKernelUrl);
       const bootInfo = bundledBoot(mod);
       const disks = [];
-      if (usePersist && bootInfo.datadisk) {
+      if (bootInfo.datadisk) {
         diskStatus.textContent = "IndexedDB persistent (/data)";
         disks.push(await openDataDisk({ name: DATA_DISK_NAME, template: bootInfo.datadisk }));
       } else {
-        diskStatus.textContent = "ephemeral RAM";
+        diskStatus.textContent = "unavailable";
       }
 
       return createKernel({

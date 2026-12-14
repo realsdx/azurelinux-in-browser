@@ -11,6 +11,8 @@ if [ $$ != 1 ]; then
 fi
 
 /usr/lib/kw/rc
+# Hide unkernel's auto-download shims (/usr/lib/kw/bin) for a pure Azure Linux experience.
+[ -d /usr/lib/kw/bin ] && mount -t tmpfs -o ro,size=4k,mode=755 tmpfs /usr/lib/kw/bin 2>/dev/null || true
 /usr/lib/kw/welcome
 /usr/lib/kw/net background
 

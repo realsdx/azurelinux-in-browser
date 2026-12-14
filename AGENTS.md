@@ -19,6 +19,7 @@ The whole point of this project is real Azure Linux 4.0 behavior in a browser. O
 - **Do not strip locales, `/usr/lib64/gconv`, or standard library/runtime files** to shrink the `.erofs` file on disk. EROFS is fetched lazily via HTTP `Range` requests, so unused files cost 0 bytes of browser boot download and 0 bytes of guest RAM.
 - **Do not rewrite stock `/etc/yum.repos.d/*.repo` URLs** away from `https://packages.microsoft.com/...` (keep end-to-end guest HTTPS over Wisp unless explicitly asked to add a mirror/CORS route).
 - **Do not delete `primary.xml.gz` from `/var/cache/libdnf5/`.** `libdnf5` checks for it and invalidates `azurelinux-base.solv` if it is missing, forcing a 31 MiB re-download.
+- **Do not expose `unkernel`'s `/usr/lib/kw/bin` auto-download shims** (`node`, `npm`, `bun`, `uv`, `claude`, `opencode`, `fx`). Keep a pure Azure Linux experience where tools are installed via `dnf5` or the user directly.
 - **Do not switch PID 1 to `systemd` by default.** Keep the minimal `kw-init` unless explicitly experimenting with systemd.
 
 ## Documentation & Image Invariants

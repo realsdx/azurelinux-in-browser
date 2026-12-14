@@ -32,7 +32,6 @@ pnpm cli           # runs Azure Linux 4.0 interactively in your terminal (Ctrl-]
 | `?mem=1024` | Guest RAM in MiB (default `1024`) |
 | `?cpus=2` | Guest CPU count in worker mode (default up to `2`) |
 | `?zram=50%` | Enable zram swap (auto-enabled at `50%` when `mem <= 512`) |
-| `?data=0` | Ephemeral RAM root (skip OPFS/IndexedDB persistence) |
 | `?net=0` | Boot without networking |
 | `?wisp=wss://...` | Override the local `/wisp/` proxy URL |
 | `?worker=0` | Run kernel on the main thread instead of a Web Worker |

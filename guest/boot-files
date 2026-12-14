@@ -22,8 +22,10 @@ etc/profile
 etc/profile.d/colorgrep.sh
 etc/profile.d/colorxzgrep.sh
 etc/profile.d/colorzgrep.sh
+etc/profile.d/gawk.sh
 etc/profile.d/kw-dnf.sh
 etc/profile.d/kw-prompt.sh
+etc/profile.d/kw-zz-noshim.sh
 etc/profile.d/lang.sh
 etc/profile.d/less.sh
 etc/profile.d/sh.local
