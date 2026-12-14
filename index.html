@@ -2,7 +2,7 @@
 <html lang="en" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
     <title>Azure Linux 4.0 in your browser</title>
     <meta name="description" content="Run Azure Linux 4.0 (aarch64) right in your browser tab on unkernel's Linux-in-WebAssembly kernel, with real dnf5, rpm, OpenSSL + SymCrypt, and persistent local storage." />
     <meta property="og:type" content="website" />
@@ -254,10 +254,11 @@
       </aside>
     </main>
 
-    <div class="touch-bar" id="touch-bar" aria-label="Quick terminal keys">
+    <div class="touch-bar" id="touch-bar" hidden aria-label="Quick terminal keys">
       <button type="button" data-key="esc">Esc</button>
       <button type="button" data-key="tab">Tab</button>
       <button type="button" id="touch-ctrl" data-key="ctrl" aria-pressed="false">Ctrl</button>
+      <button type="button" data-key="ctrlc" title="Send Ctrl+C (Interrupt)">^C</button>
       <button type="button" data-key="left">←</button>
       <button type="button" data-key="down">↓</button>
       <button type="button" data-key="up">↑</button>

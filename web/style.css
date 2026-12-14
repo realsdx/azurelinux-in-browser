@@ -66,6 +66,7 @@ body {
   margin: 0;
   padding: 0;
   height: 100%;
+  height: 100dvh;
   background: var(--bg);
   color: var(--text);
   font-family: var(--sans);
@@ -524,7 +525,6 @@ button:disabled {
 /* ── Drag-and-Drop, Welcome & Halt Overlays ─────────────────────────── */
 
 .drop-overlay,
-.welcome-overlay,
 .state-overlay {
   position: absolute;
   inset: 0;
@@ -537,6 +537,20 @@ button:disabled {
   overflow-y: auto;
 }
 
+.welcome-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 12;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: 20px;
+  background: var(--backdrop);
+  backdrop-filter: blur(5px);
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
 .drop-overlay[hidden],
 .welcome-overlay[hidden],
 .state-overlay[hidden] {
@@ -544,6 +558,7 @@ button:disabled {
 }
 
 .welcome-card {
+  margin: auto;
   width: 100%;
   max-width: 540px;
   padding: 20px 24px 18px;
@@ -1029,17 +1044,36 @@ button:disabled {
   .touch-bar {
     display: flex;
   }
+
+  .touch-bar button {
+    min-width: 40px;
+    height: 34px;
+  }
+
+  .file-actions {
+    opacity: 1;
+  }
+
+  .file-act-btn {
+    width: 30px;
+    height: 30px;
+  }
+
+  .find-bar input,
+  .setting-field input {
+    font-size: 16px;
+  }
 }
 
 /* ── Statusbar ──────────────────────────────────────────────────────── */
 
 .statusbar {
-  height: 30px;
+  min-height: 30px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 0 10px;
+  padding: 4px 10px calc(4px + env(safe-area-inset-bottom, 0px));
   background: var(--surface);
   border-top: 1px solid var(--border);
   font-size: 11.5px;
@@ -1048,12 +1082,31 @@ button:disabled {
   user-select: none;
 }
 
-.status-left,
+.status-left {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+}
+
 .status-right {
   display: flex;
   align-items: center;
   gap: 4px;
-  min-width: 0;
+  flex-shrink: 0;
+}
+
+#btn-telemetry {
+  max-width: 100%;
+  overflow: hidden;
+}
+
+#status-summary {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .status-pill,
@@ -1098,11 +1151,6 @@ button:disabled {
 .status-icon-btn svg {
   width: 13px;
   height: 13px;
-}
-
-#status-summary {
-  font-family: var(--mono);
-  font-size: 11.5px;
 }
 
 .mini-dot {
@@ -1654,11 +1702,87 @@ button:disabled {
   }
 }
 
-@media (max-width: 560px) {
+@media (max-width: 640px) {
+  .topbar {
+    padding: 0 8px;
+    gap: 6px;
+  }
+
+  .topbar-right {
+    gap: 3px;
+  }
+
   .brand h1 {
     font-size: 12.5px;
   }
-  .divider {
+
+  body.vm-started .brand h1,
+  .divider,
+  #btn-fullscreen {
     display: none;
+  }
+
+  .stage {
+    padding: 4px;
+  }
+
+  .term-pane {
+    padding: 8px !important;
+  }
+
+  .welcome-overlay {
+    padding: 10px;
+  }
+
+  .welcome-card {
+    padding: 16px 16px 14px;
+  }
+
+  .welcome-card h2 {
+    font-size: 16.5px;
+  }
+
+  .welcome-init {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .welcome-init .segmented {
+    align-self: flex-start;
+  }
+
+  .files-drawer {
+    top: 4px;
+    right: 4px;
+    bottom: 4px;
+    left: 4px;
+    width: auto;
+  }
+
+  .find-bar {
+    left: 8px;
+    right: 8px;
+  }
+
+  .find-bar input {
+    width: auto;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .modal-backdrop {
+    padding: 10px;
+  }
+
+  .modal-card {
+    max-height: calc(100dvh - 20px);
+  }
+}
+
+@media (max-width: 440px) {
+  .setting-row {
+    flex-wrap: wrap;
+    gap: 8px;
   }
 }

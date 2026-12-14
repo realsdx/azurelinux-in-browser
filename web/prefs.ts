@@ -1,3 +1,5 @@
+import { isMobile } from "unkernel/web";
+
 export type ThemeMode = "dark" | "light";
 export type InitMode = "fast" | "systemd";
 
@@ -58,15 +60,17 @@ export function isValidWispUrl(raw: string): boolean {
 }
 
 export function defaultPrefs(): UserPrefs {
+  const mobile = typeof window !== "undefined" && isMobile();
+  const narrow = typeof window !== "undefined" && window.innerWidth <= 600;
   return {
-    memoryMiB: 1024,
+    memoryMiB: mobile ? 512 : 1024,
     cpus: defaultCpus(),
     init: "fast",
-    zram: false,
+    zram: mobile,
     netEnabled: true,
     wispUrl: "",
     theme: "dark",
-    fontSize: 13.5,
+    fontSize: narrow ? 11.5 : 13.5,
   };
 }
 

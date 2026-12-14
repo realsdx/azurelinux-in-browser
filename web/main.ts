@@ -352,12 +352,14 @@ function setVmControlsEnabled(enabled: boolean): void {
   btnFiles.disabled = !enabled;
   btnTelemetry.disabled = !enabled;
   btnNewTab.disabled = !enabled;
+  touchBarEl.hidden = !enabled;
 }
 
 function startBoot(): void {
   if (vmStarted) return;
   vmStarted = true;
   bootCfg = resolveBootConfig(prefs);
+  document.body.classList.add("vm-started");
   welcomeOverlayEl.hidden = true;
   topbarDividerEl.hidden = false;
   tabstripEl.hidden = false;
@@ -1328,6 +1330,7 @@ btnAbout.addEventListener("click", () => {
 const TOUCH_SEQUENCES: Record<string, string> = {
   esc: "\x1b",
   tab: "\t",
+  ctrlc: "\x03",
   left: "\x1b[D",
   down: "\x1b[B",
   up: "\x1b[A",
