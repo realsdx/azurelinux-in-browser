@@ -7,7 +7,7 @@ It is self-contained (only `ws` as a dependency) and ready to run locally, in Do
 ## Security Defaults
 
 - **Origin allowlist (`WISP_ALLOWED_ORIGINS`)**: Rejects missing or non-matching browser `Origin` headers with `403 Forbidden`. Defaults to exact same-origin when unset.
-- **Destination allowlist (`WISP_ALLOW_HOSTS`)**: Only allows connections to Azure Linux, GitHub, PyPI, npm, Go, and crates.io hosts by default (no open proxy). Set `WISP_ALLOW_HOSTS=*` only if you intentionally want unrestricted public internet access.
+- **Destination host allowlist (`WISP_ALLOW_HOSTS`)**: Defaults to `*` (any public host on allowed ports) so `dnf5`, `curl`, `git`, etc. all work out of the box. Set a comma-separated list (e.g. `packages.microsoft.com,*.microsoft.com,github.com,*.githubusercontent.com`) if you want to restrict destinations.
 - **Port allowlist (`WISP_ALLOWED_PORTS`)**: Defaults to `80,443` (blocks SMTP/SSH abuse).
 - **SSRF protection**: Resolves DNS before connecting, rejects loopback, RFC 1918 private, CGNAT, link-local, multicast, IPv4-mapped IPv6, and cloud-metadata (`169.254.169.254`) addresses, and dials the verified IP directly.
 - **UDP disabled by default (`WISP_ALLOW_UDP=0`)**: `unkernel`'s Wisp client only needs TCP for `dnf5`/`curl`/`git`.

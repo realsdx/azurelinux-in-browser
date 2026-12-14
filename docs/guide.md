@@ -48,7 +48,7 @@ docker run --rm -p 127.0.0.1:6001:6001 \
 
 Then open **Settings → Network → Wisp WebSocket URL** in the browser app, enter `ws://127.0.0.1:6001/`, and click **Sync & Reboot** (or open the page with `?wisp=ws://127.0.0.1:6001/`).
 
-> **Note:** Chrome, Edge, and Firefox allow an `https://` page to connect to `ws://127.0.0.1` as a trustworthy loopback origin. To allow any public host instead of the default package-repo allowlist, add `WISP_ALLOW_HOSTS=*`.
+> **Note:** Chrome, Edge, and Firefox allow an `https://` page to connect to `ws://127.0.0.1` as a trustworthy loopback origin. By default `WISP_ALLOW_HOSTS=*` allows any public host on ports 80/443 while still blocking private/loopback/metadata IPs.
 
 ---
 
@@ -59,7 +59,7 @@ Then open **Settings → Network → Wisp WebSocket URL** in the browser app, en
 Pick any container host (Fly.io, Railway, Render, Docker/VPS) — see [`wisp/README.md`](../wisp/README.md) for exact commands:
 
 - Set `WISP_ALLOWED_ORIGINS=https://azl.yourdomain.com` so only your site can connect.
-- Leave `WISP_ALLOW_HOSTS` at its default (Azure Linux / Microsoft, GitHub, PyPI, npm, Go, crates.io) or customize it to the hosts you want visitors to reach.
+- `WISP_ALLOW_HOSTS` defaults to `*` (any public website); if you ever want to tighten it to specific package repos only, set e.g. `WISP_ALLOW_HOSTS=packages.microsoft.com,*.microsoft.com,github.com,*.githubusercontent.com,pypi.org,files.pythonhosted.org,registry.npmjs.org`.
 - Leave `WISP_ALLOWED_PORTS=80,443`, `WISP_ALLOW_UDP=0`, and `WISP_ALLOW_PRIVATE=0` so the proxy cannot be abused for SMTP spam, UDP amplification, or SSRF.
 - Point a subdomain such as `wisp.yourdomain.com` at it (on Cloudflare DNS, **DNS only / gray cloud** avoids Cloudflare's ~100 s idle WebSocket timeout if your host provides its own TLS).
 

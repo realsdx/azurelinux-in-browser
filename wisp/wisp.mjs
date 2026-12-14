@@ -17,22 +17,7 @@ const MAX_PENDING_BYTES = 256 * 1024;
 const HIGH_WATER_WS = 4 * 1024 * 1024;
 const LOW_WATER_WS = 1024 * 1024;
 
-export const DEFAULT_ALLOWED_HOSTS = [
-  "packages.microsoft.com",
-  "*.microsoft.com",
-  "*.blob.core.windows.net",
-  "github.com",
-  "*.github.com",
-  "*.githubusercontent.com",
-  "pypi.org",
-  "files.pythonhosted.org",
-  "registry.npmjs.org",
-  "proxy.golang.org",
-  "sum.golang.org",
-  "storage.googleapis.com",
-  "crates.io",
-  "*.crates.io",
-];
+export const DEFAULT_ALLOWED_HOSTS = ["*"];
 
 function makePacket(type, streamId, payload) {
   const buf = Buffer.allocUnsafe(5 + (payload ? payload.length : 0));
