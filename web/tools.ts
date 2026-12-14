@@ -48,6 +48,23 @@ export class ToolInstallCancelledError extends Error {
   }
 }
 
+const AZCLI_POST_INSTALL_SH = `set -e
+mkdir -p /home/user/.azure
+if [ ! -f /home/user/.azure/config ]; then
+  cat > /home/user/.azure/config <<'EOF'
+# User-level Azure CLI tuning for unkernel (disables background telemetry subprocesses
+# and upgrade prompts; delete or edit anytime with 'az config').
+[core]
+collect_telemetry = no
+
+[auto-upgrade]
+enable = no
+prompt = no
+EOF
+  chmod 0600 /home/user/.azure/config
+  chown 1000:1000 /home/user/.azure /home/user/.azure/config
+fi`;
+
 const MOCK_POST_INSTALL_SH = `set -e
 usermod -aG mock user
 if [ ! -e /etc/localtime ] && [ ! -L /etc/localtime ] && [ -f /usr/share/zoneinfo/UTC ]; then
@@ -84,6 +101,8 @@ export const TOOL_CATALOG: readonly ToolSpec[] = [
     timeLabel: "~45 s",
     kind: "rpm",
     packages: ["azure-cli"],
+    postInstall: AZCLI_POST_INSTALL_SH,
+    postInstallLabel: "configuring ~/.azure/config (disabling telemetry & auto-upgrade prompts)",
     recommendedMemMiB: 1024,
     needsGuestNet: true,
     manualCommand: "sudo dnf install -y azure-cli",
