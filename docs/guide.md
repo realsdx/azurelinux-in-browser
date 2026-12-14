@@ -6,8 +6,8 @@ This guide explains how the browser workbench works under the hood, how guest ne
 
 ## 1. How the Browser App Works
 
-- **Kernel & userland:** The page loads [`unkernel`](https://github.com/pithings/unkernel)'s Linux-in-WebAssembly kernel in a Web Worker (with 2-CPU SMP via `SharedArrayBuffer`) and boots Azure Linux 4.0 `aarch64` packages from `dist/azurelinux.erofs`.
-- **Lazy streaming:** The 74 MiB root image isn't downloaded up front. It is read on demand via HTTP `Range` requests — roughly 6 MiB is prefetched to reach the shell prompt, and `dnf5`/`rpm`/`openssl` files warm in the background.
+- **Startup mode:** Fast (the default) starts a shell with `kw-init`. Choose **systemd** for services, `systemctl`, and `journalctl`. Both boot the same `dist/azurelinux.erofs` image on [unkernel](https://github.com/pithings/unkernel) and share the same persistent `/data` disk.
+- **Lazy streaming:** The ~84 MiB root image isn't downloaded up front. Fast prefetches ~6 MiB in 2 HTTP `Range` requests, opt-in `systemd` prefetches ~16 MiB from the same image (reusing cached bytes when switching modes), and `dnf5`/`rpm`/`openssl` files warm in the background.
 - **Persistent `/data` disk:** Everything you write (your home directory, installed RPMs, config files) goes onto a 4 GiB ext4 overlay stored locally in your browser via OPFS (or IndexedDB if OPFS isn't available).
 - **Differences from stock `mcr.microsoft.com/azurelinux/core:4`:** See [`docs/image-changes.md`](image-changes.md).
 
@@ -78,7 +78,9 @@ You have two options:
 
 2. Deploy `dist-web/` to Cloudflare Pages or Workers Static Assets. `public/_headers` is automatically copied into `dist-web/_headers` to set the required isolation headers (`Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`).
 
-3. Upload `dist/distros.json` (`Cache-Control: no-cache`) and `dist/azurelinux.erofs` (under the `hashedFile` name from `dist/distros.json`, with `Cache-Control: public, max-age=31536000, immutable`) to an R2 bucket attached to a custom domain (e.g. `cdn.yourdomain.com`), and add this CORS policy to the R2 bucket so `unkernel`'s cross-origin `Range` requests can read `Content-Range` and `ETag`:
+3. Upload `dist/azurelinux.erofs` (under `distros[0].hashedFile` from `dist/distros.json`, with `Cache-Control: public, max-age=31536000, immutable`) and then upload `dist/distros.json` **last** (`Cache-Control: no-cache`) to an R2 bucket attached to a custom domain (e.g. `cdn.yourdomain.com`). Keep older hashed images available for open tabs.
+
+4. Add this CORS policy to the R2 bucket so `unkernel`'s cross-origin `Range` requests can read `Content-Range` and `ETag`:
 
    ```json
    [

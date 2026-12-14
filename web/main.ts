@@ -328,8 +328,8 @@ function syncWelcomeInitUi(): void {
   }
   welcomeInitHintEl.textContent =
     mode === "systemd"
-      ? "Full systemd PID 1 (~2.2 s, ~50 MiB RAM) — enables systemctl, journalctl & services."
-      : "Fast shell via minimal init (~150 ms) — best for quick CLI & dnf5.";
+      ? "Full systemd PID 1 (~2 s, ~16 MiB first download) — enables systemctl, journalctl & services."
+      : "Fast shell via minimal init (~150 ms, ~6 MiB) — best for quick CLI & dnf5.";
   welcomeInitRowEl.hidden = vmStarted;
 }
 
@@ -832,18 +832,29 @@ async function safeReboot(clearUrlParams = false): Promise<void> {
   }
 }
 
-async function resolveDistroUrl(): Promise<{ url: string; sha256?: string }> {
+interface DistroEntry {
+  name: string;
+  file: string;
+  hashedFile?: string;
+  sha256?: string;
+  systemdPrefetch?: number;
+}
+
+async function resolveDistroUrl(init: InitMode): Promise<{ url: string; sha256?: string; prefetch?: number }> {
   try {
     const r = await fetch(DISTRO_INDEX_URL, { cache: "no-cache" });
     if (r.ok) {
-      const idx = (await r.json()) as {
-        distros?: Array<{ name: string; file: string; hashedFile?: string; sha256?: string }>;
-      };
+      const idx = (await r.json()) as { distros?: DistroEntry[] };
       const entry = idx.distros?.find((d) => d.name === "azurelinux");
       if (entry) {
+        const prefetch =
+          init === "systemd" && typeof entry.systemdPrefetch === "number" && entry.systemdPrefetch > 0
+            ? entry.systemdPrefetch
+            : undefined;
         return {
           url: `${DISTRO_BASE_URL}/${entry.hashedFile ?? entry.file}`,
           sha256: entry.sha256,
+          prefetch,
         };
       }
     }
@@ -862,7 +873,7 @@ async function boot(): Promise<void> {
   const supportPromise = checkSupport();
   const termInitPromise = terminals.initConsole();
   const opfsPromise = bootCfg.useWorker ? opfsAvailable() : Promise.resolve(false);
-  const distroPromise = resolveDistroUrl();
+  const distroPromise = resolveDistroUrl(bootCfg.init);
 
   const [support, canOpfs, distro] = await Promise.all([supportPromise, opfsPromise, distroPromise]);
 
@@ -881,9 +892,15 @@ async function boot(): Promise<void> {
   }
 
   try {
-    const distroSpec = distro.sha256
-      ? { kind: "http" as const, url: distro.url, sha256: distro.sha256 }
-      : distro.url;
+    const distroSpec =
+      distro.sha256 || distro.prefetch
+        ? {
+            kind: "http" as const,
+            url: distro.url,
+            ...(distro.sha256 ? { sha256: distro.sha256 } : {}),
+            ...(distro.prefetch ? { prefetch: distro.prefetch } : {}),
+          }
+        : distro.url;
 
     const vmPromise = (async () => {
       if (bootCfg.useWorker) {
@@ -947,18 +964,32 @@ async function boot(): Promise<void> {
 
     const [startedVm] = await Promise.all([vmPromise, termInitPromise]);
     vm = startedVm;
-    vmReady = true;
-    setVmControlsEnabled(true);
     terminals.syncConsoleSize();
 
-    const bootMs = Math.round(performance.now() - t0);
-    setVmStatus(
-      "ready",
-      `${vm.memoryMiB} MiB · ${bootCfg.cpus} vCPU · ready in ${bootMs} ms`,
-    );
+    if (bootCfg.init === "systemd") {
+      // Wait for kw-runtime.service (kwbox tty serve) before enabling + tabs / Files / exec.
+      setVmStatus("booting", "Starting systemd…");
+      const readyOrExit = await Promise.race([
+        vm.exec("true", [], { timeout: 90_000 }).then(() => "ready" as const).catch(() => "ready" as const),
+        vm.exited.then(() => "exited" as const),
+      ]);
+      if (readyOrExit === "ready" && vm === startedVm) {
+        vmReady = true;
+        setVmControlsEnabled(true);
+        const bootMs = Math.round(performance.now() - t0);
+        setVmStatus("ready", `${vm.memoryMiB} MiB · ${bootCfg.cpus} vCPU · systemd · ready in ${bootMs} ms`);
+      }
+    } else {
+      vmReady = true;
+      setVmControlsEnabled(true);
+      const bootMs = Math.round(performance.now() - t0);
+      setVmStatus("ready", `${vm.memoryMiB} MiB · ${bootCfg.cpus} vCPU · ready in ${bootMs} ms`);
+    }
 
-    if (statsTimer) clearInterval(statsTimer);
-    statsTimer = window.setInterval(updateHostTelemetry, 2500);
+    if (vmReady) {
+      if (statsTimer) clearInterval(statsTimer);
+      statsTimer = window.setInterval(updateHostTelemetry, 2500);
+    }
 
     const exited = await vm.exited;
     vmReady = false;
@@ -1428,6 +1459,9 @@ const shouldSkipWelcome = wasReboot || autoStartParam === "1";
 if (shouldSkipWelcome) {
   startBoot();
 } else {
-  setVmStatus("idle", `Ready · ${bootCfg.memoryMiB} MiB · ${bootCfg.cpus} vCPU`);
+  setVmStatus(
+    "idle",
+    `Ready · ${bootCfg.memoryMiB} MiB · ${bootCfg.cpus} vCPU${bootCfg.init === "systemd" ? " · systemd" : ""}`,
+  );
   openWelcomeOverlay();
 }

@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Pooya Parsa <pooya@pi0.io>
+# Modified 2026-12-14: optionally report files in first-read order.
 """The files a traced boot read from an erofs image (guest/lib/image.sh: the
 boot set, which goes first in the distro image).
 
-    erofs-trace.py IMAGE TRACE
+    erofs-trace.py IMAGE TRACE [--read-order]
 
 IMAGE is uncompressed and made with -Enoinline_data, so that every regular
 file's data has blocks of its own (FLAT_PLAIN); TRACE is what
@@ -27,9 +28,10 @@ def path_key(p):
 
 
 def main():
-    if len(sys.argv) != 3:
+    read_order = sys.argv[3:] == ["--read-order"]
+    if len(sys.argv) != 3 and not read_order:
         raise SystemExit(__doc__)
-    img, trace = sys.argv[1:]
+    img, trace = sys.argv[1:3]
     with open(img, "rb") as f:
         data = f.read()
     magic, = struct.unpack_from("<I", data, 1024)
@@ -85,16 +87,16 @@ def main():
 
     spans = sorted((s, e, p) for p, s, e in files.values())
     starts = [s for s, _, _ in spans]
-    hit = set()
+    hit = {}
     with open(trace) as f:
         for line in f:
             off, length = map(int, line.split())
             i = max(bisect.bisect_right(starts, off) - 1, 0)
             while i < len(spans) and spans[i][0] < off + length:
                 if spans[i][1] > off:
-                    hit.add(spans[i][2])
+                    hit[spans[i][2]] = None
                 i += 1
-    for p in sorted(hit, key=path_key):
+    for p in hit if read_order else sorted(hit, key=path_key):
         print(p)
 
 

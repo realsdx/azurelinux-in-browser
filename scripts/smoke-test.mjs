@@ -11,12 +11,14 @@
  *   6. Live HTTPS + dnf5 install of a real Azure Linux 4.0 package (`jq`)
  *   7. Clean VM shutdown
  */
-import { existsSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { createKernel, directBackend, NetStack } from "unkernel/node";
+import { createKernel, directBackend, NetStack, readDistroHeader } from "unkernel/node";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
-const IMAGE = path.join(ROOT, "dist", "azurelinux.erofs");
+const DIST = path.join(ROOT, "dist");
+const IMAGE = path.join(DIST, "azurelinux.erofs");
 const skipNet = process.argv.includes("--no-net");
 
 if (!existsSync(IMAGE)) {
@@ -27,6 +29,37 @@ if (!existsSync(IMAGE)) {
 function assert(cond, msg) {
   if (!cond) throw new Error(`FAIL: ${msg}`);
 }
+
+// Verify manifest SHA-256, KWDISTRO header, and compact prefetch budgets.
+const [distroEntry] = JSON.parse(readFileSync(path.join(DIST, "distros.json"), "utf8")).distros;
+const imageBytes = readFileSync(IMAGE);
+const header = readDistroHeader(imageBytes.subarray(0, 136), imageBytes.length);
+const digest = createHash("sha256").update(imageBytes).digest("hex");
+assert(distroEntry?.file === "azurelinux.erofs", "Missing azurelinux.erofs entry in dist/distros.json");
+assert(
+  distroEntry.sha256 === digest && distroEntry.hashedFile === `azurelinux-${digest.slice(0, 16)}.erofs`,
+  `Stale hash in dist/distros.json for ${distroEntry.file}`,
+);
+assert(
+  header?.distro === "azurelinux" &&
+    header.image === distroEntry.image &&
+    header.size === distroEntry.size &&
+    header.prefetch === distroEntry.prefetch &&
+    header.background === distroEntry.background,
+  `Incorrect KWDISTRO header for ${distroEntry.file}`,
+);
+assert(distroEntry.prefetch > 0 && distroEntry.prefetch <= 6 * 1048576, `Fast prefetch exceeded 6 MiB (${distroEntry.prefetch})`);
+if (distroEntry.systemdPrefetch) {
+  assert(
+    distroEntry.systemdPrefetch > distroEntry.prefetch && distroEntry.systemdPrefetch <= 16 * 1048576,
+    `Unexpected systemdPrefetch (${distroEntry.systemdPrefetch})`,
+  );
+}
+console.log(
+  `  PASS  single-image manifest, KWDISTRO header & prefetch budgets (Fast ${(distroEntry.prefetch / 1048576).toFixed(1)} MiB${
+    distroEntry.systemdPrefetch ? `, systemd ${(distroEntry.systemdPrefetch / 1048576).toFixed(1)} MiB` : ""
+  })`,
+);
 
 const tBoot = Date.now();
 const vm = await createKernel({
@@ -136,37 +169,51 @@ try {
   await vm.stop();
 }
 
-// Verify opt-in systemd boot (azl.init=systemd) + clean poweroff.
-console.log("\nVerifying opt-in systemd mode (azl.init=systemd)...");
-const tSys = Date.now();
-const sysVm = await createKernel({
-  distro: IMAGE,
-  cmdline: "console=hvc0 rdinit=/init azl.init=systemd",
-  memoryMiB: 1024,
-  log: () => {},
-});
-try {
-  const sysState = await sysVm.exec("bash", [
-    "-c",
-    `state=$(systemctl is-system-running --wait 2>&1 || true); failed=$(systemctl --failed --no-legend | wc -l); echo "pid1=$(cat /proc/1/comm) state=$state failed=$failed"`,
-  ], { timeout: 60_000 });
-  const ms = Date.now() - tSys;
-  assert(sysState.exitCode === 0, `systemd exec failed: ${sysState.stderr}`);
-  const out = sysState.stdout.trim();
-  assert(out.includes("pid1=systemd"), `expected PID 1 systemd, got: ${out}`);
-  assert(out.includes("state=running"), `expected systemd state=running, got: ${out}`);
-  assert(out.includes("failed=0"), `expected 0 failed units, got: ${out}`);
-  console.log(`  PASS  opt-in systemd PID 1 (${out}, ${ms} ms)`);
+// Verify opt-in systemd boot (azl.init=systemd) + pre-baked caches + clean poweroff.
+if (distroEntry.systemdPrefetch) {
+  console.log("\nVerifying opt-in systemd mode (azl.init=systemd)...");
+  const tSys = Date.now();
+  const sysVm = await createKernel({
+    distro: IMAGE,
+    cmdline: "console=hvc0 rdinit=/init azl.init=systemd",
+    memoryMiB: 1024,
+    log: () => {},
+  });
+  try {
+    const sysState = await sysVm.exec(
+      "bash",
+      [
+        "-c",
+        [
+          `state=$(systemctl is-system-running --wait 2>&1 || true)`,
+          `failed=$(systemctl --failed --no-legend | wc -l)`,
+          `ldc=$(systemctl show -p ConditionResult --value ldconfig.service)`,
+          `catdb=$(test -s /var/lib/systemd/catalog/database && echo ok || echo missing)`,
+          `echo "pid1=$(cat /proc/1/comm) state=$state failed=$failed ldconfig_cond=$ldc catalog=$catdb"`,
+        ].join("; "),
+      ],
+      { timeout: 60_000 },
+    );
+    const ms = Date.now() - tSys;
+    assert(sysState.exitCode === 0, `systemd exec failed: ${sysState.stderr}`);
+    const out = sysState.stdout.trim();
+    assert(out.includes("pid1=systemd"), `expected PID 1 systemd, got: ${out}`);
+    assert(out.includes("state=running"), `expected systemd state=running, got: ${out}`);
+    assert(out.includes("failed=0"), `expected 0 failed units, got: ${out}`);
+    assert(out.includes("ldconfig_cond=no"), `expected ldconfig.service ConditionNeedsUpdate skipped, got: ${out}`);
+    assert(out.includes("catalog=ok"), `expected pre-built journal catalog database, got: ${out}`);
+    console.log(`  PASS  opt-in systemd PID 1 (${out}, ${ms} ms)`);
 
-  const tOff = Date.now();
-  void sysVm.exec("poweroff", [], { timeout: 15_000 }).catch(() => {});
-  const exited = await Promise.race([
-    sysVm.exited,
-    new Promise((_, rej) => setTimeout(() => rej(new Error("systemd poweroff timed out")), 15_000)),
-  ]);
-  assert(exited.kind === "halt" && exited.code === 0, `unexpected systemd poweroff exit: ${JSON.stringify(exited)}`);
-  console.log(`  PASS  clean systemd poweroff (${Date.now() - tOff} ms)`);
-  console.log("\nAll Azure Linux 4.0 smoke tests passed!");
-} finally {
-  await sysVm.stop();
+    const tOff = Date.now();
+    void sysVm.exec("poweroff", [], { timeout: 15_000 }).catch(() => {});
+    const exited = await Promise.race([
+      sysVm.exited,
+      new Promise((_, rej) => setTimeout(() => rej(new Error("systemd poweroff timed out")), 15_000).unref()),
+    ]);
+    assert(exited.kind === "halt" && exited.code === 0, `unexpected systemd poweroff exit: ${JSON.stringify(exited)}`);
+    console.log(`  PASS  clean systemd poweroff (${Date.now() - tOff} ms)`);
+  } finally {
+    await sysVm.stop();
+  }
 }
+console.log("\nAll Azure Linux 4.0 smoke tests passed!");

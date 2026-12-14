@@ -13,14 +13,13 @@ It runs on [unkernel](https://github.com/pithings/unkernel), a Linux kernel buil
 
 - No Azure Linux package is patched or rebuilt. SymCrypt and RPM GPG checks stay on.
 - `dnf install` pulls signed RPMs from packages.microsoft.com, and TLS ends inside the guest.
-- The root image is 74 MiB, but only about 6 MiB is downloaded before boot. The rest streams in as it's needed.
+- Fast mode fetches about 6 MiB of the root image at startup. Choose **systemd** (~16 MiB) to run services and use `systemctl`.
 - Heavier tools run too: `python3`, `nodejs`, `azure-cli`, Go, and even building an RPM with azldev and mock.
 - Your changes persist across page reloads in the browser's storage.
 
 ## Limitations
 
 - Everything is emulated, so CPU-heavy work is slow. Building azldev took about 15 minutes.
-- There's no systemd.
 - After a large install, the tab's memory use stays at its peak.
 - Only one browser tab can use the VM at a time, and the persistent disk is limited to 4 GiB.
 - Your browser needs WebAssembly JSPI: Chrome/Edge 137+, Firefox 153+, or Safari 27+.

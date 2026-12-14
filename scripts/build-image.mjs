@@ -12,9 +12,10 @@
  *      refresh ldconfig, pre-populate /var/cache/libdnf5 binary libsolv caches, and merge the
  *      overlay upper layer back into staging (preserving exact Linux permissions + compacting rpmdb).
  *   5. Add default user (`user`, uid/gid 1000) with passwordless sudo.
- *   6. Trace boot-files & warm-files (if missing or --trace), order them at the front of the tar,
- *      build dist/azurelinux.erofs with zstd + --MZ-front, write the KWDISTRO header (prefetch +
- *      background), verify with fsck.erofs, and emit dist/distros.json.
+ *   6. Trace Fast boot, systemd boot+poweroff, and warm command files, then pack ONE single
+ *      dist/azurelinux.erofs ordered as [Fast (6 MiB)] -> [shared + systemd (~14 MiB)] ->
+ *      [warm dnf5/rpm/openssl (~30 MiB)] -> [rest], write the KWDISTRO header, verify both boot
+ *      modes have zero reads outside their prefetch, and emit dist/distros.json.
  */
 import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -26,6 +27,7 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
+  mkdtempSync,
   openSync,
   readdirSync,
   readFileSync,
@@ -50,6 +52,7 @@ const GUEST_DIR = path.join(ROOT, "guest");
 const GUEST_ROOTFS = path.join(GUEST_DIR, "rootfs");
 const BOOT_FILES_PATH = path.join(GUEST_DIR, "boot-files");
 const WARM_FILES_PATH = path.join(GUEST_DIR, "warm-files");
+const SYSTEMD_FILES_PATH = path.join(GUEST_DIR, "systemd-boot-files");
 const PINS = JSON.parse(readFileSync(path.join(GUEST_DIR, "pins.json"), "utf8"));
 
 const args = new Set(process.argv.slice(2));
@@ -70,6 +73,7 @@ const EXTRA_BOOT_FILES = [
 
 const BOOT_TRACE_SCRIPT = "ls -l / >/dev/null; cat /etc/os-release >/dev/null; id >/dev/null";
 const WARM_TRACE_SCRIPT = [
+  "sudo -n true",
   "dnf5 info bash --cacheonly >/dev/null",
   "dnf5 list --installed --cacheonly >/dev/null",
   "rpm -qa >/dev/null",
@@ -324,14 +328,22 @@ with tarfile.open(tar_path) as t:
 
   run("chmod", ["-R", "u+rwX", stageDir]);
 
-  // Compact SQLite RPM database (removes free pages left by RPM upgrades, zero behavioral change).
-  const rpmdb = path.join(stageDir, "usr", "lib", "sysimage", "rpm", "rpmdb.sqlite");
-  if (existsSync(rpmdb)) {
-    run("python3", [
-      "-c",
-      `import sqlite3, sys; con = sqlite3.connect(sys.argv[1]); con.execute("VACUUM"); con.close()`,
-      rpmdb,
-    ]);
+  // Compact SQLite databases in DELETE journal mode and remove volatile WAL/SHM files
+  // so repeated builds produce byte-identical imageId & SHA-256 hashes.
+  for (const relDb of [
+    ["usr", "lib", "sysimage", "rpm", "rpmdb.sqlite"],
+    ["usr", "lib", "sysimage", "libdnf5", "transaction_history.sqlite"],
+  ]) {
+    const dbPath = path.join(stageDir, ...relDb);
+    if (existsSync(dbPath)) {
+      run("python3", [
+        "-c",
+        `import sqlite3, sys; con = sqlite3.connect(sys.argv[1]); con.execute("PRAGMA journal_mode=DELETE"); con.execute("VACUUM"); con.close()`,
+        dbPath,
+      ]);
+      rmSync(`${dbPath}-shm`, { force: true });
+      rmSync(`${dbPath}-wal`, { force: true });
+    }
   }
 }
 
@@ -399,8 +411,14 @@ async function bakePackagesInVm(tools, layerPath, stageDir) {
       "touch /tmp/kw-stamp",
       "echo '==> Running dnf5 install...'",
       `dnf5 install -y --setopt=install_weak_deps=False --setopt=optional_metadata_types= --setopt=keepcache=False ${pkgs}`,
-      "echo '==> Refreshing /etc/ld.so.cache & syncing /usr/sbin base symlinks...'",
+      "echo '==> Refreshing /etc/ld.so.cache, systemd build caches & /usr/sbin base symlinks...'",
+      "systemd-sysusers",
+      "journalctl --update-catalog",
       "ldconfig",
+      // Pre-populate /etc/.updated & /var/.updated with TIMESTAMP_NSEC=0 (matching /kw/layer's /usr mtime)
+      // so first-boot systemd skips redundant ldconfig/catalog/sysusers scans while keeping all units enabled.
+      "/usr/lib/systemd/systemd-update-done",
+      `sed -i 's/^TIMESTAMP_NSEC=.*/TIMESTAMP_NSEC=0/' /etc/.updated /var/.updated`,
       // Fill in /usr/sbin -> ../bin symlinks for pre-installed core:4 binaries using
       // Azure Linux filesystem RPM's own unmerged-sbin-symlinks list.
       `rpm -q --filetriggers filesystem | sed -n 's/^[[:space:]]*\\["\\([^"]*\\)"\\] = true,.*/\\1/p' | while read -r n; do if [ -e "/usr/bin/$n" ] && [ ! -e "/usr/sbin/$n" ] && [ ! -L "/usr/sbin/$n" ]; then ln -s "../bin/$n" "/usr/sbin/$n"; fi; done`,
@@ -544,7 +562,7 @@ function addDefaultUser(stageDir) {
 }
 
 /** Boot an EROFS image under unkernel and return every (offset, length) disk read. */
-async function traceBootReads(imgPath, script, { withNet = true } = {}) {
+async function traceBootReads(imgPath, script, { withNet = true, systemd = false, poweroff = false } = {}) {
   const file = new FileDisk(imgPath, { readOnly: true });
   const reads = [];
   const tracedDisk = {
@@ -572,6 +590,7 @@ async function traceBootReads(imgPath, script, { withNet = true } = {}) {
 
   const vm = await createKernel({
     distro: tracedDisk,
+    ...(systemd ? { cmdline: "console=hvc0 rdinit=/init azl.init=systemd" } : {}),
     memoryMiB: 1024,
     consoleSize: { cols: 120, rows: 30 },
     net: withNet ? new NetStack({ backend: directBackend(), hostLoopback: false, log: () => {} }) : undefined,
@@ -583,10 +602,13 @@ async function traceBootReads(imgPath, script, { withNet = true } = {}) {
     },
   });
 
+  let timer;
   try {
     await Promise.race([
       promptReady,
-      new Promise((_, rej) => setTimeout(() => rej(new Error("traceBootReads: timed out waiting for prompt")), 60_000)),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`Timed out waiting for prompt: ${tail}`)), 60_000);
+      }),
     ]);
     if (script) {
       const r = await vm.exec("bash", ["-c", script], { timeout: 120_000, user: "root" });
@@ -594,18 +616,27 @@ async function traceBootReads(imgPath, script, { withNet = true } = {}) {
         throw new Error(`trace script failed (exit ${r.exitCode}): ${r.stderr}`);
       }
     }
+    if (poweroff) {
+      void vm.exec("poweroff", [], { timeout: 15_000 }).catch(() => {});
+      const exited = await Promise.race([
+        vm.exited,
+        new Promise((_, reject) => setTimeout(() => reject(new Error("traceBootReads: poweroff timed out")), 20_000).unref()),
+      ]);
+      if (exited.kind !== "halt" || exited.code !== 0) {
+        throw new Error(`traceBootReads: unexpected poweroff exit ${JSON.stringify(exited)}`);
+      }
+    }
   } finally {
+    clearTimeout(timer);
     await vm.stop();
     file.close();
   }
   return reads;
 }
 
-async function recordBootAndWarmLists(tools, tarPath, uuid) {
+async function recordBootAndWarmLists(uncompImg, tarPath) {
   console.log(`[5/6] Tracing boot-files & warm-files for optimal HTTP Range layout...`);
-  const uncompImg = path.join(CACHE, "trace-uncomp.erofs");
   const traceFile = path.join(CACHE, "trace.log");
-  buildSimpleErofs(tools, tarPath, uncompImg, uuid, ["-Enoinline_data"]);
 
   // 1. Boot set: everything read up to shell prompt + basic commands
   const bootReads = await traceBootReads(uncompImg, BOOT_TRACE_SCRIPT);
@@ -623,7 +654,7 @@ async function recordBootAndWarmLists(tools, tarPath, uuid) {
       "\n",
   );
 
-  // 2. Warm set: everything read by dnf5 / rpm / openssl+SymCrypt / curl beyond boot set
+  // 2. Warm set: everything read by sudo / dnf5 / rpm / openssl+SymCrypt / curl beyond boot set
   const warmReads = await traceBootReads(uncompImg, `${BOOT_TRACE_SCRIPT}; ${WARM_TRACE_SCRIPT}`);
   writeFileSync(traceFile, warmReads.map(([o, l]) => `${o} ${l}`).join("\n") + "\n");
   const warmRaw = capture("python3", [path.join(ROOT, "scripts", "erofs-trace.py"), uncompImg, traceFile])
@@ -642,15 +673,41 @@ async function recordBootAndWarmLists(tools, tarPath, uuid) {
     .sort((a, b) => Number((sizes[a] ?? 0) > 1 << 20) - Number((sizes[b] ?? 0) > 1 << 20));
   writeFileSync(
     WARM_FILES_PATH,
-    `# Files read by first dnf5/rpm/openssl/curl commands (auto-generated by build-image.mjs --trace)\n` +
+    `# Files read by first sudo/dnf5/rpm/openssl/curl commands (auto-generated by build-image.mjs --trace)\n` +
       warmList.join("\n") +
       "\n",
   );
 
-  rmSync(uncompImg, { force: true });
   rmSync(traceFile, { force: true });
   console.log(`      Recorded ${bootList.length} boot-files and ${warmList.length} warm-files`);
   return { bootList, warmList };
+}
+
+async function recordSystemdList(uncompImg) {
+  // Trace clean systemd startup (boot to prompt + multi-user.target + poweroff) in read order.
+  // Because systemd build caches (/etc/.updated, /var/.updated, catalog db) are pre-baked in
+  // Stage 1, first boot and repeat boots read the same compact file set.
+  const dir = mkdtempSync(path.join(CACHE, "trace-systemd-"));
+  try {
+    console.log(`[5/6] Tracing systemd boot + poweroff files in read order...`);
+    const bootReads = await traceBootReads(uncompImg, "systemctl is-system-running --wait", { systemd: true });
+    const fullReads = await traceBootReads(uncompImg, "systemctl is-system-running --wait", {
+      systemd: true,
+      poweroff: true,
+    });
+    const log = path.join(dir, "reads.log");
+    writeFileSync(log, [...bootReads, ...fullReads].map(([off, len]) => `${off} ${len}\n`).join(""));
+    const files = capture("python3", [path.join(ROOT, "scripts", "erofs-trace.py"), uncompImg, log, "--read-order"]);
+    writeFileSync(
+      SYSTEMD_FILES_PATH,
+      `# Files read during systemd boot + poweroff in read order (auto-generated by build-image.mjs --trace)\n${files}\n`,
+    );
+    const list = readListFile(SYSTEMD_FILES_PATH);
+    console.log(`      Recorded ${list.length} systemd-boot-files`);
+    return list;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 function readListFile(filePath) {
@@ -661,12 +718,12 @@ function readListFile(filePath) {
     .filter((l) => l && !l.startsWith("#"));
 }
 
-/** Find the highest data byte offset of the last file in `paths` that has data past the metadata zone. */
+/** Find the highest data byte offset across all files in `paths` that have data past the metadata zone. */
 function findSetEnd(tools, imgPath, paths, mzBlocks) {
   const mzEnd = (mzBlocks + 1) * 4096;
   let maxEnd = 0;
-  for (let i = paths.length - 1; i >= 0; i--) {
-    const r = spawnSync(tools.dump, [`--path=/${paths[i]}`, "-e", imgPath], { encoding: "utf8" });
+  for (const p of paths) {
+    const r = spawnSync(tools.dump, [`--path=/${p}`, "-e", imgPath], { encoding: "utf8" });
     if (r.status !== 0) continue;
     for (const line of r.stdout.split("\n")) {
       // Example extent line: "   0:      0..  4096 |   4096 :   524288..  528384 |   4096 (compressed)"
@@ -675,15 +732,14 @@ function findSetEnd(tools, imgPath, paths, mzBlocks) {
       const end = Number(m[1]);
       if (end > mzEnd && end > maxEnd) maxEnd = end;
     }
-    if (maxEnd > 0) break;
   }
   return maxEnd;
 }
 
-function buildOrderedErofs(tools, tarPath, outPath, uuid, bootList, warmList) {
+function buildOrderedErofs(tools, tarPath, outPath, uuid, frontList) {
   const combinedFile = path.join(CACHE, "ordered-first.list");
   const orderedTar = path.join(CACHE, "ordered.tar");
-  writeFileSync(combinedFile, [...bootList, ...warmList].join("\n") + "\n");
+  writeFileSync(combinedFile, frontList.join("\n") + "\n");
 
   const movedCount = Number(
     capture("python3", [path.join(ROOT, "scripts", "mktree.py"), "--first", combinedFile, tarPath, orderedTar]),
@@ -722,6 +778,21 @@ function buildOrderedErofs(tools, tarPath, outPath, uuid, bootList, warmList) {
   return mzBlocks;
 }
 
+function summarizeReads(reads, limit) {
+  let inside = 0;
+  let outside = 0;
+  let outsideBytes = 0;
+  for (const [off, len] of reads) {
+    if (off + len <= limit) {
+      inside++;
+    } else {
+      outside++;
+      outsideBytes += len;
+    }
+  }
+  return { inside, outside, outsideBytes };
+}
+
 async function main() {
   const t0 = Date.now();
   mkdirSync(DIST, { recursive: true });
@@ -749,7 +820,6 @@ async function main() {
   addDefaultUser(stageDir);
 
   const finalTar = path.join(CACHE, `${PINS.distro}.tar`);
-  const finalImg = path.join(DIST, `${PINS.distro}.erofs`);
 
   const mktreeArgs = [
     path.join(ROOT, "scripts", "mktree.py"),
@@ -776,75 +846,134 @@ async function main() {
 
   let bootList = readListFile(BOOT_FILES_PATH);
   let warmList = readListFile(WARM_FILES_PATH);
-  if (forceTrace || !bootList.length) {
-    ({ bootList, warmList } = await recordBootAndWarmLists(tools, finalTar, uuid));
-  } else {
-    console.log(`[5/6] Using recorded layout (${bootList.length} boot-files, ${warmList.length} warm-files; pass --trace to refresh)`);
-  }
-
-  console.log(`[6/6] Building boot-ordered EROFS image (compress=${compress})...`);
-  const mzBlocks = buildOrderedErofs(tools, finalTar, finalImg, uuid, bootList, warmList);
-
-  const imgSize = statSync(finalImg).size;
-  const bootEnd = findSetEnd(tools, finalImg, bootList, mzBlocks);
-  const warmEnd = warmList.length ? findSetEnd(tools, finalImg, warmList, mzBlocks) : 0;
-
-  // Verify boot reads against the final compressed image and compute exact prefetch & background hints
-  const verifyReads = await traceBootReads(finalImg, BOOT_TRACE_SCRIPT, { withNet: false });
-  let bootHighWater = bootEnd;
-  for (const [off, len] of verifyReads) {
-    if (off < bootEnd + 512 * 1024 && off + len > bootHighWater) {
-      bootHighWater = off + len;
-    }
-  }
-  const roundUpMiB = (n) => Math.ceil(n / 1048576) * 1048576;
-  const prefetch = Math.min(imgSize, roundUpMiB(bootHighWater + 262144));
-  let background = warmEnd > prefetch ? Math.min(imgSize, roundUpMiB(warmEnd)) : 0;
-  if (background <= prefetch) background = 0;
-
-  let insideReads = 0,
-    outsideReads = 0,
-    outsideBytes = 0;
-  for (const [off, len] of verifyReads) {
-    if (off + len <= prefetch) {
-      insideReads++;
-    } else {
-      outsideReads++;
-      outsideBytes += len;
+  let systemdList = minimal ? [] : readListFile(SYSTEMD_FILES_PATH);
+  const traceFast = forceTrace || !bootList.length || !warmList.length;
+  const traceSystemd = !minimal && (forceTrace || !systemdList.length);
+  if (traceFast || traceSystemd) {
+    const uncompImg = path.join(CACHE, "trace-uncomp.erofs");
+    buildSimpleErofs(tools, finalTar, uncompImg, uuid, ["-Enoinline_data"]);
+    try {
+      if (traceFast) ({ bootList, warmList } = await recordBootAndWarmLists(uncompImg, finalTar));
+      if (traceSystemd) systemdList = await recordSystemdList(uncompImg);
+    } finally {
+      rmSync(uncompImg, { force: true });
     }
   }
 
-  writeKwDistroHeader(finalImg, PINS.distro, imageId, prefetch, background);
-  run(tools.fsck, [finalImg], { stdio: "pipe" });
+  // Order inside the single EROFS image:
+  //   1. Fast boot set            [0 .. ~6 MiB]  (KWDISTRO.prefetch — identical to Fast-only builds)
+  //   2. Shared (systemd ∩ warm)  [~6 .. ~9 MiB] (minimizes gap for Fast dnf5/openssl warm-up)
+  //   3. Systemd-only boot+off    [~9 .. ~14 MiB] (entry.systemdPrefetch for opt-in systemd mode)
+  //   4. Remaining warm set       [~14 .. ~30 MiB] (KWDISTRO.background for dnf5/rpm/openssl/curl)
+  const fastSet = new Set(bootList);
+  const warmSet = new Set(warmList);
+  const sysSharedWarm = systemdList.filter((f) => !fastSet.has(f) && warmSet.has(f));
+  const sysStrictOnly = systemdList.filter((f) => !fastSet.has(f) && !warmSet.has(f));
+  const sysOrdered = [...sysSharedWarm, ...sysStrictOnly];
+  const sysAllSet = new Set([...bootList, ...sysOrdered]);
+  const warmStrictOnly = warmList.filter((f) => !sysAllSet.has(f));
+  const frontList = [...bootList, ...sysOrdered, ...warmStrictOnly];
 
-  const sha256 = sha256File(finalImg);
-  const hash16 = sha256.slice(0, 16);
-  const index = {
-    distros: [
-      {
-        name: PINS.distro,
-        version: PINS.version,
-        file: `${PINS.distro}.erofs`,
-        hashedFile: `${PINS.distro}-${hash16}.erofs`,
-        size: imgSize,
-        prefetch,
-        background,
-        sha256,
-        image: imageId,
-      },
-    ],
-  };
-  writeFileSync(path.join(DIST, "distros.json"), JSON.stringify(index, null, 2) + "\n");
+  console.log(
+    `[5/6] Layout: ${bootList.length} Fast, ${sysSharedWarm.length} shared, ${sysStrictOnly.length} systemd-only, ${warmStrictOnly.length} warm-only files`,
+  );
 
-  const secs = ((Date.now() - t0) / 1000).toFixed(1);
-  console.log(`\nDone in ${secs}s!`);
-  console.log(`  Image      : ${path.relative(ROOT, finalImg)} (${(imgSize / 1048576).toFixed(1)} MiB, metazone=${mzBlocks} blocks)`);
-  console.log(`  Prefetch   : ${(prefetch / 1048576).toFixed(1)} MiB (${insideReads} boot reads inside, ${outsideReads} outside [${(outsideBytes / 1024).toFixed(1)} KiB])`);
-  if (background) {
-    console.log(`  Background : up to ${(background / 1048576).toFixed(1)} MiB (+${((background - prefetch) / 1048576).toFixed(1)} MiB warm set for dnf5/rpm/openssl)`);
+  // Build in a temporary directory inside dist/ so the previous image stays intact until verification passes.
+  const output = mkdtempSync(path.join(DIST, ".build-"));
+  try {
+    const stem = PINS.distro;
+    const finalImg = path.join(output, `${stem}.erofs`);
+    console.log(`[6/6] Building ${stem}.erofs (compress=${compress})...`);
+    const mzBlocks = buildOrderedErofs(tools, finalTar, finalImg, uuid, frontList);
+
+    const imgSize = statSync(finalImg).size;
+    const roundUpMiB = (n) => Math.ceil(n / 1048576) * 1048576;
+
+    // 1. Verify Fast boot reads (with networking enabled) and compute KWDISTRO prefetch
+    const fastEnd = findSetEnd(tools, finalImg, bootList, mzBlocks);
+    const fastReads = await traceBootReads(finalImg, BOOT_TRACE_SCRIPT, { withNet: true });
+    let fastHighWater = fastEnd;
+    for (const [off, len] of fastReads) {
+      if (off < fastEnd + 512 * 1024 && off + len > fastHighWater) {
+        fastHighWater = off + len;
+      }
+    }
+    const prefetch = Math.min(imgSize, roundUpMiB(fastHighWater + 262144));
+    const fastSummary = summarizeReads(fastReads, prefetch);
+    if (fastSummary.outside > 0) {
+      throw new Error(
+        `Fast boot had ${fastSummary.outside} read(s) (${(fastSummary.outsideBytes / 1024).toFixed(1)} KiB) outside ${(prefetch / 1048576).toFixed(1)} MiB prefetch; rerun with --trace`,
+      );
+    }
+
+    // 2. Verify opt-in systemd boot + poweroff reads and compute systemdPrefetch
+    let systemdPrefetch = 0;
+    let sysSummary = null;
+    if (!minimal) {
+      const sysEnd = findSetEnd(tools, finalImg, [...bootList, ...sysOrdered], mzBlocks);
+      const sysReads = await traceBootReads(finalImg, "systemctl is-system-running --wait", {
+        withNet: true,
+        systemd: true,
+        poweroff: true,
+      });
+      let sysHighWater = sysEnd;
+      for (const [off, len] of sysReads) {
+        if (off < sysEnd + 1024 * 1024 && off + len > sysHighWater) {
+          sysHighWater = off + len;
+        }
+      }
+      systemdPrefetch = Math.min(imgSize, roundUpMiB(sysHighWater + 262144));
+      sysSummary = summarizeReads(sysReads, systemdPrefetch);
+      if (sysSummary.outside > 0) {
+        throw new Error(
+          `systemd boot+poweroff had ${sysSummary.outside} read(s) (${(sysSummary.outsideBytes / 1024).toFixed(1)} KiB) outside ${(systemdPrefetch / 1048576).toFixed(1)} MiB systemdPrefetch; rerun with --trace`,
+        );
+      }
+    }
+
+    // 3. Compute background warm end across the full warm set
+    const warmEnd = warmList.length ? findSetEnd(tools, finalImg, warmList, mzBlocks) : 0;
+    let background = warmEnd > prefetch ? Math.min(imgSize, roundUpMiB(warmEnd)) : 0;
+    if (background <= prefetch) background = 0;
+
+    writeKwDistroHeader(finalImg, PINS.distro, imageId, prefetch, background);
+    run(tools.fsck, [finalImg], { stdio: "pipe" });
+
+    const sha256 = sha256File(finalImg);
+    const hash16 = sha256.slice(0, 16);
+    const entry = {
+      name: PINS.distro,
+      version: PINS.version,
+      file: `${stem}.erofs`,
+      hashedFile: `${stem}-${hash16}.erofs`,
+      size: imgSize,
+      prefetch,
+      ...(systemdPrefetch ? { systemdPrefetch } : {}),
+      background,
+      sha256,
+      image: imageId,
+    };
+
+    writeFileSync(path.join(output, "distros.json"), JSON.stringify({ distros: [entry] }, null, 2) + "\n");
+    renameSync(finalImg, path.join(DIST, `${stem}.erofs`));
+    renameSync(path.join(output, "distros.json"), path.join(DIST, "distros.json"));
+    // Remove any legacy secondary systemd image from earlier two-image builds.
+    rmSync(path.join(DIST, `${stem}-systemd.erofs`), { force: true });
+
+    console.log(`  Image      : dist/${stem}.erofs (${(imgSize / 1048576).toFixed(1)} MiB, metazone=${mzBlocks} blocks)`);
+    console.log(`  Fast       : ${(prefetch / 1048576).toFixed(1)} MiB prefetch (${fastSummary.inside} boot reads inside, 0 outside)`);
+    if (systemdPrefetch && sysSummary) {
+      console.log(`  systemd    : ${(systemdPrefetch / 1048576).toFixed(1)} MiB prefetch (${sysSummary.inside} boot+poweroff reads inside, 0 outside)`);
+    }
+    if (background) {
+      console.log(`  Background : up to ${(background / 1048576).toFixed(1)} MiB (warm set for sudo/dnf5/rpm/openssl)`);
+    }
+    console.log(`  ID         : ${imageId}`);
+    console.log(`  SHA256     : ${sha256}`);
+  } finally {
+    rmSync(output, { recursive: true, force: true });
   }
-  console.log(`  ID         : ${imageId}`);
-  console.log(`  SHA256     : ${sha256}`);
+  console.log(`\nDone in ${((Date.now() - t0) / 1000).toFixed(1)}s!`);
 }
 
 main().catch((err) => {

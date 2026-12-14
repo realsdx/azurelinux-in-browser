@@ -1,4 +1,4 @@
-import { createReadStream, existsSync, statSync } from "node:fs";
+import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import path from "node:path";
 import { defineConfig, type Plugin } from "vite";
@@ -69,24 +69,32 @@ function azureLinuxDevPlugin(): Plugin {
       const pathname = (req.url ?? "").split("?")[0];
       if (!pathname.startsWith("/distros/")) return next();
       const rel = pathname.slice("/distros/".length);
-      const isHashedErofs = /^azurelinux-[0-9a-f]{16}\.erofs$/.test(rel);
-      const isAllowed = rel === "distros.json" || rel === "azurelinux.erofs" || isHashedErofs;
-      if (!isAllowed) {
+      const image = /^azurelinux(?:-([0-9a-f]{16}))?\.erofs$/.exec(rel);
+      if (rel !== "distros.json" && !image) {
         res.statusCode = 404;
         res.end(`Not found: ${pathname}`);
         return;
       }
       let filePath = path.join(DIST_DIR, rel);
-      // Map content-hashed /distros/azurelinux-<hash>.erofs -> dist/azurelinux.erofs in dev/preview.
-      if (!existsSync(filePath) && isHashedErofs) {
-        filePath = path.join(DIST_DIR, "azurelinux.erofs");
+      // Map content-hashed /distros/azurelinux-<hash>.erofs -> dist/azurelinux.erofs only when hash matches distros.json.
+      if (image?.[1] && !existsSync(filePath)) {
+        const indexPath = path.join(DIST_DIR, "distros.json");
+        if (existsSync(indexPath)) {
+          try {
+            const parsed = JSON.parse(readFileSync(indexPath, "utf8")) as { distros?: Array<{ hashedFile?: string }> };
+            const fast = Array.isArray(parsed?.distros) ? parsed.distros[0] : undefined;
+            if (fast?.hashedFile === rel) filePath = path.join(DIST_DIR, "azurelinux.erofs");
+          } catch {
+            // Ignore malformed or mid-write distros.json; falls through to 404.
+          }
+        }
       }
       if (!existsSync(filePath)) {
         res.statusCode = 404;
         res.end(`Not found: ${pathname}. Run 'pnpm build:image' first.`);
         return;
       }
-      serveRangeFile(req, res, filePath, isHashedErofs);
+      serveRangeFile(req, res, filePath, Boolean(image?.[1]));
     });
 
     if (httpServer) {
