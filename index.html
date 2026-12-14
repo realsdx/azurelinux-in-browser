@@ -4,6 +4,12 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Azure Linux 4.0 · Browser Workbench</title>
+    <meta name="description" content="Run Azure Linux 4.0 (aarch64) right in your browser tab on unkernel's Linux-in-WebAssembly kernel, with real dnf5, rpm, OpenSSL + SymCrypt, and persistent local storage." />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Azure Linux 4.0 in the Browser" />
+    <meta property="og:description" content="Run Azure Linux 4.0 (aarch64) locally in a browser tab via WebAssembly — real bash, dnf5, rpm, and OpenSSL with SymCrypt." />
+    <meta name="twitter:card" content="summary" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <script>
       try {
         const raw = localStorage.getItem("azl4.prefs.v1");
@@ -23,9 +29,9 @@
           <span class="arch-tag">aarch64</span>
         </div>
 
-        <span class="divider" aria-hidden="true"></span>
+        <span class="divider" id="topbar-divider" aria-hidden="true" hidden></span>
 
-        <div class="tabstrip" role="tablist" aria-label="Terminal sessions">
+        <div class="tabstrip" id="tabstrip" role="tablist" aria-label="Terminal sessions" hidden>
           <div id="tab-list" class="tab-list"></div>
           <button
             id="btn-new-tab"
@@ -42,7 +48,7 @@
       </div>
 
       <div class="topbar-right">
-        <button id="btn-find" class="tool-btn" title="Find in terminal (Ctrl+Shift+F / ⌘F)" aria-label="Find in terminal">
+        <button id="btn-find" class="tool-btn" title="Find in terminal (Ctrl+Shift+F / ⌘F)" aria-label="Find in terminal" disabled>
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="7" cy="7" r="4.5" />
             <path d="M10.5 10.5L13.75 13.75" />
@@ -50,7 +56,7 @@
           <span class="tool-label">Find</span>
         </button>
 
-        <button id="btn-files" class="tool-btn" title="Browse, upload & download guest files" aria-label="Files" aria-expanded="false">
+        <button id="btn-files" class="tool-btn" title="Browse, upload & download guest files" aria-label="Files" aria-expanded="false" disabled>
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
             <path d="M2 4.25A1.25 1.25 0 0 1 3.25 3h2.9l1.35 1.5h5.25A1.25 1.25 0 0 1 14 5.75v6A1.25 1.25 0 0 1 12.75 13h-9.5A1.25 1.25 0 0 1 2 11.75z" />
           </svg>
@@ -67,7 +73,7 @@
           <span class="tool-label">Settings</span>
         </button>
 
-        <button id="btn-reboot" class="icon-btn" title="Sync disk & reboot VM" aria-label="Reboot VM">
+        <button id="btn-reboot" class="icon-btn" title="Sync disk & reboot VM" aria-label="Reboot VM" disabled>
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
             <path d="M13.25 8a5.25 5.25 0 1 1-1.2-3.35" />
             <path d="M13.25 2.75v2.75h-2.75" />
@@ -149,7 +155,6 @@
             </ul>
 
             <div class="welcome-footer">
-              <span class="welcome-credit">Powered by <a class="welcome-link" href="https://github.com/pithings/unkernel" target="_blank" rel="noopener noreferrer">unkernel</a> · runs locally in WebAssembly</span>
               <div class="welcome-actions">
                 <button type="button" id="btn-welcome-settings" class="btn-ghost">Settings</button>
                 <button type="button" id="btn-welcome-start" class="btn-primary">Launch Azure Linux</button>
@@ -253,7 +258,7 @@
 
     <footer class="statusbar">
       <div class="status-left">
-        <button id="btn-telemetry" class="status-pill" title="View live VM & resource details" aria-expanded="false">
+        <button id="btn-telemetry" class="status-pill" title="View live VM & resource details" aria-expanded="false" disabled>
           <span id="status-summary">Initializing…</span>
         </button>
       </div>

@@ -51,6 +51,8 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 
 // Topbar & tabs
 const statusDot = $<HTMLSpanElement>("status-dot");
+const topbarDividerEl = $<HTMLSpanElement>("topbar-divider");
+const tabstripEl = $<HTMLDivElement>("tabstrip");
 const tabListEl = $<HTMLDivElement>("tab-list");
 const btnNewTab = $<HTMLButtonElement>("btn-new-tab");
 const btnFind = $<HTMLButtonElement>("btn-find");
@@ -327,11 +329,21 @@ function closeWelcomeOverlay(): void {
   if (vmStarted) terminals.focusActive();
 }
 
+function setVmControlsEnabled(enabled: boolean): void {
+  btnFind.disabled = !enabled;
+  btnFiles.disabled = !enabled;
+  btnTelemetry.disabled = !enabled;
+  btnNewTab.disabled = !enabled;
+}
+
 function startBoot(): void {
   if (vmStarted) return;
   vmStarted = true;
   bootCfg = resolveBootConfig(prefs);
   welcomeOverlayEl.hidden = true;
+  topbarDividerEl.hidden = false;
+  tabstripEl.hidden = false;
+  btnReboot.disabled = false;
   bootProgressBarEl.style.width = "10%";
   bootProgressEl.classList.remove("done");
   bootPillText.textContent = "Starting Azure Linux 4.0…";
@@ -435,9 +447,23 @@ function updateHostTelemetry(): void {
 }
 
 async function refreshGuestMeters(): Promise<void> {
-  if (!vm || !vmReady) return;
+  if (!vm || !vmReady) {
+    telRamText.textContent = "not running";
+    telDiskText.textContent = "not running";
+    storageUsageText.textContent = "launch VM to check";
+    return;
+  }
+  telRamText.textContent = "checking…";
+  telDiskText.textContent = "checking…";
+  storageUsageText.textContent = "checking…";
+
   const res = await queryGuestResources(vm);
-  if (!res) return;
+  if (!res) {
+    telRamText.textContent = "unavailable";
+    telDiskText.textContent = "unavailable";
+    storageUsageText.textContent = "unavailable";
+    return;
+  }
 
   if (res.memTotalBytes > 0) {
     const used = Math.max(0, res.memTotalBytes - res.memAvailBytes);
@@ -749,7 +775,7 @@ function closeSettingsModal(): void {
 
 async function stopVm(syncFirst = false): Promise<void> {
   vmReady = false;
-  btnNewTab.disabled = true;
+  setVmControlsEnabled(false);
   if (statsTimer) {
     clearInterval(statsTimer);
     statsTimer = null;
@@ -892,7 +918,7 @@ async function boot(): Promise<void> {
     const [startedVm] = await Promise.all([vmPromise, termInitPromise]);
     vm = startedVm;
     vmReady = true;
-    btnNewTab.disabled = false;
+    setVmControlsEnabled(true);
     terminals.syncConsoleSize();
 
     const bootMs = Math.round(performance.now() - t0);
@@ -906,7 +932,7 @@ async function boot(): Promise<void> {
 
     const exited = await vm.exited;
     vmReady = false;
-    btnNewTab.disabled = true;
+    setVmControlsEnabled(false);
     if (statsTimer) {
       clearInterval(statsTimer);
       statsTimer = null;
@@ -1306,7 +1332,7 @@ window.addEventListener(
       (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "f");
     const modNewTab = e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "t";
 
-    if (modFind) {
+    if (modFind && vmReady) {
       e.preventDefault();
       openFindBar();
       return;
