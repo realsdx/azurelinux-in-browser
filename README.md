@@ -1,77 +1,50 @@
-# Azure Linux 4.0 in the Browser (on unkernel)
+# Azure Linux 4.0 in a browser tab
 
-Experimental project running **unmodified Azure Linux 4.0 (`aarch64`)** userland packages in the browser and terminal on top of [`unkernel`](https://github.com/pithings/unkernel)'s Linux-in-WebAssembly kernel.
+An experiment that boots the stock Azure Linux 4.0 `aarch64` container image inside a browser tab, with nothing recompiled.
+
+It runs on [unkernel](https://github.com/pithings/unkernel), a Linux kernel built for WebAssembly that also emulates aarch64 programs. Everything above the kernel is the unmodified userland from `mcr.microsoft.com/azurelinux/core:4`, including glibc, `dnf5`, `rpm`, and OpenSSL with SymCrypt.
+
+![Azure Linux 4.0 running in a browser tab: os-release, the SymCrypt OpenSSL provider, and a live dnf install of jq](.github/screenshot.png)
+
+> [!WARNING]
+> This is a research project. It is not an official Azure Linux project and isn't meant for real use.
 
 ## Highlights
 
-- **Authentic Azure Linux 4.0 `aarch64` userland** from `mcr.microsoft.com/azurelinux/core:4` (`glibc 2.42`, `bash`, `coreutils`, `dnf5`, `rpm 6` + `rpm-sequoia`, `OpenSSL 3.5` + **`SymCrypt` provider**).
-- **Sub-second boot** (~150 ms in Node, 2 HTTP requests / 6.0 MiB prefetch in the browser) via a boot-ordered, Zstd-compressed EROFS image (`dist/azurelinux.erofs`) streamed lazily over HTTP `Range` requests with background warm-set prefetching for `dnf5`/`rpm`/`openssl`.
-- **Fast `dnf5` package management** with pre-baked `libsolv` caches (`/var/cache/libdnf5`), `optional_metadata_types=` (skipping 534 MiB `filelists.xml`), and GPG signature verification via `rpm-sequoia`.
-- **Terminal-first browser workbench (`pnpm dev`)**:
-  - Multi-tab shells (`Console` + up to 5 extra `bash -l` tabs via `vm.spawn()`) with paused painting on inactive tabs
-  - In-terminal search (`⌘F` / `Ctrl+Shift+F`), Dark & Light themes, adjustable font size, OSC-52 clipboard support, and mobile touch key strip
-  - Drag-and-drop file uploads + collapsible **Files** drawer with one-click guest file downloads
-  - **Settings** modal for RAM, vCPUs, zram swap, Wisp network URL, disk sync, and persistent `/data` disk reset
-  - Clickable live **System Telemetry** popover (uptime, EROFS/block I/O, JIT blocks, guest RAM, and `/data` disk usage)
-  - 2-CPU SMP in Web Workers (`COOP`/`COEP`), OPFS persistent `/data` disk, and a hardened localhost **Wisp v1 proxy (`/wisp/`)** so `dnf install` and `curl https://...` work locally with zero external proxy
-- **Interactive CLI (`pnpm cli`)** and **automated smoke tests (`pnpm test`)** via `unkernel/node`.
+- No Azure Linux package is patched or rebuilt. SymCrypt and RPM GPG checks stay on.
+- `dnf install` pulls signed RPMs from packages.microsoft.com, and TLS ends inside the guest.
+- The root image is 74 MiB, but only about 6 MiB is downloaded before boot. The rest streams in as it's needed.
+- Heavier tools run too: `python3`, `nodejs`, `azure-cli`, Go, and even building an RPM with azldev and mock.
+- Your changes persist across page reloads in the browser's storage.
 
-## Prerequisites
+## Limitations
 
-- **Node.js >= 24.20** (with WebAssembly JSPI) and **pnpm**
-- **Browser** (for `pnpm dev`): Chrome/Edge 137+, Firefox 153+, or Safari 27+ (requires WebAssembly JSPI; `Cross-Origin-Opener-Policy` + `Cross-Origin-Embedder-Policy` enable SMP workers and OPFS)
-- **Build tools** (for `pnpm build:image`): `python3`, `curl`, `patch`, `tar`, and a C compiler (`cc`/`clang`). Pinned, SHA-256 verified `erofs-utils 1.9.4` (with `lz4` + `zstd`) is compiled automatically into `.cache/erofs-utils/`.
+- Everything is emulated, so CPU-heavy work is slow. Building azldev took about 15 minutes.
+- There's no systemd.
+- After a large install, the tab's memory use stays at its peak.
+- Only one browser tab can use the VM at a time, and the persistent disk is limited to 4 GiB.
+- Your browser needs WebAssembly JSPI: Chrome/Edge 137+, Firefox 153+, or Safari 27+.
 
-## Quick Start
+Every change from the stock image, and why it was needed, is listed in [`docs/image-changes.md`](docs/image-changes.md).
+
+## Run it
+
+You need Node.js 24.20+ and pnpm. Building the image also needs `python3`, `curl`, `patch`, `tar`, and a C compiler.
 
 ```bash
 pnpm install
-pnpm build:image   # downloads MCR azurelinux/core:4 arm64, bakes base RPMs + libsolv cache -> dist/azurelinux.erofs
-pnpm test          # runs end-to-end smoke tests (boot, sudo, SymCrypt, rpm, dnf5 offline + live install)
-pnpm dev           # opens browser app at http://localhost:5173/ (with local /wisp/ proxy + OPFS disk)
-pnpm cli           # runs Azure Linux 4.0 interactively in your terminal (Ctrl-] quits)
+pnpm build:image   # build dist/azurelinux.erofs
+pnpm dev           # open http://127.0.0.1:5173/
+pnpm cli           # or run it in your terminal (Ctrl-] quits)
+pnpm test          # end-to-end checks
 ```
 
-### URL Parameters (Browser App)
+## How it works
 
-Settings can be configured in the **Settings** modal (persisted in `localStorage`) or overridden per-session via query parameters:
-
-| Parameter | Description |
-| --- | --- |
-| `?mem=1024` | Guest RAM in MiB (`512`, `1024`, `1536`, `2048`; default `1024`) |
-| `?cpus=2` | Guest CPU count in worker mode (default up to `2`) |
-| `?zram=1` | Enable 50% RAM compressed swap on zram (auto-enabled when `mem <= 512`) |
-| `?net=0` | Boot without networking |
-| `?wisp=wss://...` | Override the local `/wisp/` proxy URL (`ws://` or `wss://`) |
-| `?worker=0` | Run kernel on the main thread instead of a Web Worker |
-
-## Static Deployment (`pnpm build`)
-
-`pnpm build` writes the static web bundle to `dist-web/`. To host it:
-
-1. Serve `dist-web/` with `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp` headers.
-2. Copy `dist/distros.json` and `dist/azurelinux.erofs` (renamed to the `hashedFile` name in `dist/distros.json`) to `/distros/` on your static host with HTTP `Range` (`Accept-Ranges: bytes`) support. Set `Cache-Control: public, max-age=31536000, immutable` on the hashed `.erofs` file and `Cache-Control: no-cache` on `distros.json`.
-3. Provide a Wisp v1 WebSocket endpoint at `/wisp/` (or point users to one via Settings / `?wisp=wss://...`).
-
-## Security Notes
-
-- **Local Wisp proxy (`scripts/wisp-server.ts`)**: Attached to Vite's `dev`/`preview` server, which binds to `127.0.0.1` by default. It enforces same-origin WebSocket upgrades, resolves DNS before connecting, blocks loopback/private/link-local/cloud-metadata IP ranges (`WISP_ALLOW_PRIVATE=1` overrides this if you explicitly need local network access), and caps per-client streams and WebSocket payload sizes. Do not expose `scripts/wisp-server.ts` directly to the public internet without additional authentication and rate limiting.
-- **Guest sandbox**: The default `user` account has passwordless `sudo` inside the client-side browser VM (`guest/rootfs/etc/sudoers.d/kw-user`) for convenience with `dnf5` and system tools; everything runs strictly inside WebAssembly and the browser origin's isolated storage.
-
-## Project Layout
-
-- `AGENTS.md` — Project goals, Azure Linux fidelity rules, and build/runtime invariants
-- `docs/image-changes.md` — Plain-language list of every change made on top of `mcr.microsoft.com/azurelinux/core:4` and why
-- `guest/pins.json` — Pinned `mcr.microsoft.com/azurelinux/core:4` (`arm64`) OCI digest and baked package list
-- `guest/rootfs/` — Azure Linux 4.0 overlay files (`kw-init` PID 1, `dnf.conf`, `sudoers`, prompt, `poweroff`/`reboot`/`halt`)
-- `guest/boot-files` & `guest/warm-files` — Traced file lists used to lay out boot and `dnf5`/`openssl` data at the front of `dist/azurelinux.erofs`
-- `scripts/build-erofs-utils.sh` & `scripts/erofs-utils-patches/` — Builds patched `erofs-utils 1.9.4` with `zstd` and `--sort=tar --MZ --MZ-front`
-- `scripts/mktree.py` & `scripts/erofs-trace.py` — Rootless tar packager (preserving Linux uid/gid/setuid modes) and EROFS block-read tracer
-- `scripts/build-image.mjs` — Two-stage EROFS builder (runs `dnf5` inside `unkernel/node` and builds the boot-ordered image)
-- `scripts/wisp-server.ts` — Hardened local Wisp v1 WebSocket-to-TCP/UDP proxy attached to Vite
-- `scripts/cli.mjs` & `scripts/smoke-test.mjs` — Terminal runner (`unkernel/node`) and automated verification suite
-- `web/` & `index.html` — Browser terminal workbench (`unkernel/web` + `@wterm/dom`)
+- `scripts/build-image.mjs` downloads the pinned container image, installs a few base packages inside unkernel, and packs the result into a compressed EROFS image laid out in boot order.
+- The browser reads that image on demand over HTTP Range requests and puts a writable persistent disk on top of it.
+- Guest network traffic goes over a WebSocket (using the Wisp protocol) to a small proxy in `scripts/wisp-server.ts`. That proxy is meant for local development only, so don't expose it publicly.
 
 ## License
 
-MIT License — see [`LICENSE`](LICENSE). Third-party notices and per-file build script attributions (including `scripts/erofs-trace.py` under `GPL-2.0-or-later`) are documented in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+MIT. See [`LICENSE`](LICENSE) and [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). This project is built on [unkernel](https://github.com/pithings/unkernel) and [Azure Linux](https://github.com/microsoft/azurelinux).
