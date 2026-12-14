@@ -1,8 +1,10 @@
 #!/bin/bash
 # PID 1 for Azure Linux 4.0 on unkernel (/usr/local/sbin/kw-init).
-# Invokes the base kw layer (/usr/lib/kw/rc, welcome, net), respawns
-# the console login shell on /dev/hvc0 and the host vsock tty server
-# (/usr/bin/kwbox tty serve), and handles clean shutdown/reboot.
+# Default: fast minimal init invoking unkernel's hooks (/usr/lib/kw/rc, welcome,
+# net), respawning the /dev/hvc0 console and host vsock tty server, and handling
+# clean shutdown/reboot.
+# Opt-in: pass `azl.init=systemd` on the kernel command line to exec real
+# Azure Linux 4.0 systemd as PID 1.
 
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin
 if [ $$ != 1 ]; then
@@ -11,8 +13,18 @@ if [ $$ != 1 ]; then
 fi
 
 /usr/lib/kw/rc
+# Standard Linux permissions on /dev/net/tun so rootless pasta/slirp4netns work.
+[ -c /dev/net/tun ] && /run/kw-lower/bin/busybox chmod 0666 /dev/net/tun 2>/dev/null || true
 # Hide unkernel's auto-download shims (/usr/lib/kw/bin) for a pure Azure Linux experience.
-[ -d /usr/lib/kw/bin ] && mount -t tmpfs -o ro,size=4k,mode=755 tmpfs /usr/lib/kw/bin 2>/dev/null || true
+[ -d /usr/lib/kw/bin ] && /run/kw-lower/bin/busybox mount -t tmpfs -o ro,size=4k,mode=755 tmpfs /usr/lib/kw/bin 2>/dev/null || true
+
+if grep -qw 'azl.init=systemd' /proc/cmdline 2>/dev/null && [ -x /usr/lib/systemd/systemd ]; then
+	exec /usr/lib/systemd/systemd --unit=multi-user.target
+fi
+
+# Make / a shared mount (matches systemd default; avoids rootless container warnings).
+/run/kw-lower/bin/busybox mount --make-rshared / 2>/dev/null || true
+
 /usr/lib/kw/welcome
 /usr/lib/kw/net background
 
@@ -30,7 +42,8 @@ console() {
 	started[$!]=$SECONDS
 }
 kwtty() {
-	{ /usr/lib/kw/net wait 2>/dev/null; exec /usr/bin/kwbox tty serve; } </dev/null &
+	# Start vsock tty server immediately without blocking on network/Wisp availability.
+	exec /usr/bin/kwbox tty serve </dev/null &
 	role[$!]=kwtty
 	started[$!]=$SECONDS
 }

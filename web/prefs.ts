@@ -1,8 +1,10 @@
 export type ThemeMode = "dark" | "light";
+export type InitMode = "fast" | "systemd";
 
 export interface UserPrefs {
   memoryMiB: number;
   cpus: number;
+  init: InitMode;
   zram: boolean;
   netEnabled: boolean;
   wispUrl: string;
@@ -13,6 +15,7 @@ export interface UserPrefs {
 export interface EffectiveBootConfig {
   memoryMiB: number;
   cpus: number;
+  init: InitMode;
   zram: boolean;
   netEnabled: boolean;
   wispUrl: string;
@@ -58,6 +61,7 @@ export function defaultPrefs(): UserPrefs {
   return {
     memoryMiB: 1024,
     cpus: defaultCpus(),
+    init: "fast",
     zram: false,
     netEnabled: true,
     wispUrl: "",
@@ -77,6 +81,9 @@ export function loadPrefs(): UserPrefs {
     }
     if (typeof parsed.cpus === "number" && parsed.cpus >= 1 && parsed.cpus <= 8) {
       base.cpus = Math.min(maxSupportedCpus(), Math.round(parsed.cpus));
+    }
+    if (parsed.init === "fast" || parsed.init === "systemd") {
+      base.init = parsed.init;
     }
     if (typeof parsed.zram === "boolean") {
       base.zram = parsed.zram;
@@ -120,6 +127,9 @@ export function resolveBootConfig(prefs: UserPrefs, search = location.search): E
     cpusParam !== null && Number.isFinite(Number(cpusParam)) ? Number(cpusParam) : prefs.cpus;
   const cpus = useWorker ? Math.max(1, Math.min(maxSupportedCpus(), Math.round(rawCpus))) : 1;
 
+  const initParam = params.get("init");
+  const init: InitMode = initParam === "systemd" ? "systemd" : initParam === "fast" ? "fast" : prefs.init;
+
   const netParam = params.get("net");
   const netEnabled = netParam !== null ? netParam !== "0" : prefs.netEnabled;
 
@@ -131,11 +141,17 @@ export function resolveBootConfig(prefs: UserPrefs, search = location.search): E
   const zram = zramParam !== null ? zramParam !== "0" && zramParam !== "off" && zramParam !== "" : prefs.zram || memoryMiB <= 512;
 
   const hasUrlOverrides =
-    memParam !== null || cpusParam !== null || netParam !== null || wispParam !== null || zramParam !== null;
+    memParam !== null ||
+    cpusParam !== null ||
+    initParam !== null ||
+    netParam !== null ||
+    wispParam !== null ||
+    zramParam !== null;
 
   return {
     memoryMiB,
     cpus,
+    init,
     zram,
     netEnabled,
     wispUrl,
@@ -152,6 +168,7 @@ export function bootConfigDiffers(active: EffectiveBootConfig, nextPrefs: UserPr
   return (
     active.memoryMiB !== nextPrefs.memoryMiB ||
     active.cpus !== nextCpus ||
+    active.init !== nextPrefs.init ||
     active.zram !== nextZram ||
     active.netEnabled !== nextPrefs.netEnabled ||
     (nextPrefs.netEnabled && active.wispUrl !== nextWisp)

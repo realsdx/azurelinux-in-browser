@@ -5,16 +5,17 @@ No Azure Linux binaries are patched or recompiled — every change below is conf
 
 ## 1. Startup & Shutdown (`guest/rootfs/`)
 
-- **`/usr/local/sbin/kw-init` and `/usr/sbin/init` symlink** — Container images have no init system. `unkernel` needs a PID 1 script to run its startup hooks (`/usr/lib/kw/rc`, `/usr/lib/kw/net`), start the login shell on `/dev/hvc0`, and run `kwbox tty serve` so the host/browser can run commands. Uses `/run/kw-lower/bin/busybox setsid` because the base container does not include `util-linux`. Also mounts an empty read-only `tmpfs` over `/usr/lib/kw/bin` to hide `unkernel`'s auto-download shims (`node`, `npm`, `bun`, `uv`, etc.) so only Azure Linux packages run.
-- **`/usr/local/sbin/poweroff`, `reboot`, `halt`** — Sends `SIGUSR1`/`SIGUSR2` to `kw-init` so shutting down flushes the persistent disk cleanly before stopping the VM.
+- **`/usr/local/sbin/kw-init` and `/usr/sbin/init` symlink** — Container images have no init system. `unkernel` needs a PID 1 script to run its startup hooks (`/usr/lib/kw/rc`, `/usr/lib/kw/net`), start the login shell on `/dev/hvc0`, and run `kwbox tty serve` so the host/browser can run commands. Uses `/run/kw-lower/bin/busybox setsid` for the default fast boot, sets `/dev/net/tun` to standard Linux `0666` permissions and `/` to shared mount propagation (so rootless containers like `podman` work cleanly), mounts an empty read-only `tmpfs` over `/usr/lib/kw/bin` to hide `unkernel`'s auto-download shims, and starts `kwbox tty serve` immediately without waiting on network. When `azl.init=systemd` is passed on the kernel command line, `kw-init` hands PID 1 over to stock Azure Linux `systemd` (`exec /usr/lib/systemd/systemd --unit=multi-user.target`).
+- **Opt-in `systemd` integration units** — Adds `/etc/systemd/system/kw-console.service` (login shell on `/dev/hvc0` with `KillSignal=SIGHUP` for fast shutdown), `/etc/systemd/system/kw-runtime.service` (`kw/net` + `kwbox tty serve`), `/usr/lib/systemd/system-shutdown/kw-shutdown` (clean `/data` unmount on halt), and masks `serial-getty@hvc0.service` (avoids a 90 s udev wait). Unused unless `azl.init=systemd` is enabled.
+- **`/usr/local/sbin/poweroff`, `reboot`, `halt`** — Delegates to `systemctl` when PID 1 is `systemd`, or sends `SIGUSR1`/`SIGUSR2` to `kw-init` in fast-boot mode so shutting down flushes the persistent disk cleanly before stopping the VM.
 - **`/usr/lib/kw-distro` and `/usr/lib/kw-image`** — Tells `unkernel` the distro name (`azurelinux`) and image version hash so it can save persistent changes under `/data/distros/azurelinux/`.
 - **`/etc/hostname` and `/etc/hosts`** — Sets the machine hostname to `azurelinux` and maps `localhost`.
 
 ## 2. Packages & `dnf5` Cache (`guest/pins.json`, `scripts/build-image.mjs`)
 
-- **Installed 13 stock Azure Linux RPMs (+ dependencies)**:
-  `sudo`, `iproute`, `procps-ng`, `less`, `vim-minimal`, `tar`, `gzip`, `xz`, `zstd`, `which`, `gawk`, `ncurses`, `openssl`.
-  Needed for a usable interactive shell, passwordless `sudo`, `ip`/`ps`/`awk` tools, archive tools, and the `openssl` CLI. Also upgrades `openssl-libs` and imports Microsoft's RPM GPG key.
+- **Installed 15 stock Azure Linux RPMs (+ dependencies)**:
+  `sudo`, `iproute`, `procps-ng`, `less`, `vim-minimal`, `tar`, `gzip`, `xz`, `zstd`, `which`, `gawk`, `ncurses`, `openssl`, `systemd`, `dbus-broker`.
+  Needed for a usable interactive shell, passwordless `sudo`, `ip`/`ps`/`awk` tools, archive tools, the `openssl` CLI, and opt-in `systemd` boot (`azl.init=systemd`). Because EROFS streams lazily, `systemd` files are not downloaded at boot in the default fast `kw-init` mode. Also upgrades `openssl-libs` and imports Microsoft's RPM GPG key.
 - **`/etc/dnf/dnf.conf`** — Turns off weak deps (`install_weak_deps=False`), skips optional metadata (`optional_metadata_types=`, avoiding the 534 MiB uncompressed `filelists.xml`), disables keeping `.rpm` files (`keepcache=False`), and extends `metadata_expire=14d` so `dnf5` stays fast and light in the browser. Stock `/etc/yum.repos.d/*.repo` files are untouched.
 - **Kept `/var/cache/libdnf5/` in the image** — Pre-bakes the parsed `libsolv` package database (`azurelinux-base.solv`) so `dnf5` does not have to download and parse ~288 MiB of XML on first use in the browser.
 - **Refreshed `/etc/ld.so.cache` and compacted `rpmdb.sqlite`** — Runs `ldconfig` after installing the extra RPMs and `VACUUM` on the RPM SQLite database to remove dead pages from package upgrades (no behavioral change).
@@ -22,12 +23,13 @@ No Azure Linux binaries are patched or recompiled — every change below is conf
 
 ## 3. User Account & Shell (`guest/rootfs/`, `scripts/build-image.mjs`)
 
-- **Added `user` (uid/gid `1000`)** — Added to `/etc/passwd`, `/etc/group` (`wheel`, `audio`, `video`, `input`, `users`), `/etc/shadow`, `/etc/gshadow`, plus `/home/user` (copied from `/etc/skel`) and a short `README`. `unkernel` logs interactive sessions in as `user` by default.
+- **Added `user` (uid/gid `1000`)** — Added to `/etc/passwd`, `/etc/group` (`wheel`, `audio`, `video`, `input`, `users`), `/etc/shadow`, `/etc/gshadow`, `/etc/subuid`, and `/etc/subgid` (`user:100000:65536` for rootless containers), plus `/home/user` (copied from `/etc/skel`) and a short `README`. `unkernel` logs interactive sessions in as `user` by default.
 - **`/etc/sudoers.d/kw-user` (mode `0440`)** — Lets `user` run `sudo` without a password (needed for `dnf` and `poweroff`).
 - **`/etc/profile.d/kw-prompt.sh`** — Sets the prompt and runs `history -a` after each command so shell history is saved even if the browser tab is closed.
 - **`/etc/profile.d/kw-dnf.sh`** — Aliases `dnf`, `dnf5`, `tdnf`, and `yum` to run with `sudo` for non-root interactive shells.
 - **`/etc/profile.d/kw-zz-noshim.sh`** — Removes `/usr/lib/kw/bin` from `PATH` in login and interactive shells so `unkernel`'s auto-download tool shims are not exposed.
 - **`/etc/bashrc` (appended 1 line)** — Sources `/usr/lib/kw/shrc` so non-login shells also get the prompt, `dnf` alias, and clean `PATH`.
+- **`/etc/profile` (1-line guard)** — Only calls `/usr/bin/hostnamectl` when `/run/systemd/system` is present (so fast `kw-init` logins skip a failing dbus call and don't pull 4 MiB of `libsystemd-shared` into boot prefetch).
 
 ## 4. Filesystem Packaging (`scripts/mktree.py`, `scripts/build-image.mjs`)
 

@@ -35,6 +35,7 @@ import {
   resolveBootConfig,
   savePrefs,
   type EffectiveBootConfig,
+  type InitMode,
   type ThemeMode,
   type UserPrefs,
 } from "./prefs.ts";
@@ -71,6 +72,9 @@ const bootPillEl = $<HTMLDivElement>("boot-pill");
 const bootPillText = $<HTMLSpanElement>("boot-pill-text");
 const welcomeOverlayEl = $<HTMLDivElement>("welcome-overlay");
 const welcomeNetNoteEl = $<HTMLParagraphElement>("welcome-net-note");
+const welcomeInitRowEl = $<HTMLDivElement>("welcome-init-row");
+const welcomeInitHintEl = $<HTMLSpanElement>("welcome-init-hint");
+const welcomeSegInit = $<HTMLDivElement>("welcome-seg-init");
 const btnWelcomeSettings = $<HTMLButtonElement>("btn-welcome-settings");
 const btnWelcomeStart = $<HTMLButtonElement>("btn-welcome-start");
 const findBarEl = $<HTMLDivElement>("find-bar");
@@ -136,6 +140,7 @@ const restartHintEl = $<HTMLSpanElement>("restart-hint");
 const urlOverrideNoteEl = $<HTMLParagraphElement>("url-override-note");
 const segMemory = $<HTMLDivElement>("seg-memory");
 const segCpus = $<HTMLDivElement>("seg-cpus");
+const segInit = $<HTMLDivElement>("seg-init");
 const cpuHintEl = $<HTMLSpanElement>("cpu-hint");
 const chkZram = $<HTMLInputElement>("chk-zram");
 const chkNet = $<HTMLInputElement>("chk-net");
@@ -316,9 +321,22 @@ function updateWelcomeNote(): void {
   }
 }
 
+function syncWelcomeInitUi(): void {
+  const mode = prefs.init;
+  for (const btn of welcomeSegInit.querySelectorAll<HTMLButtonElement>("button[data-init]")) {
+    btn.classList.toggle("active", btn.dataset.init === mode);
+  }
+  welcomeInitHintEl.textContent =
+    mode === "systemd"
+      ? "Full systemd PID 1 (~2.2 s, ~50 MiB RAM) — enables systemctl, journalctl & services."
+      : "Fast shell via minimal init (~150 ms) — best for quick CLI & dnf5.";
+  welcomeInitRowEl.hidden = vmStarted;
+}
+
 function openWelcomeOverlay(): void {
   closeTelemetryPopover();
   updateWelcomeNote();
+  syncWelcomeInitUi();
   btnWelcomeStart.textContent = vmStarted ? "Back to Terminal" : "Launch Azure Linux";
   welcomeOverlayEl.hidden = false;
   btnWelcomeStart.focus();
@@ -435,7 +453,7 @@ function updateHostTelemetry(): void {
     if (!telemetryPopover.hidden) {
       telModeEl.textContent = `${bootCfg.useWorker ? "worker" : "main"} · ${vm.transport}`;
       telUptimeEl.textContent = uptime;
-      telComputeEl.textContent = `${vm.memoryMiB} MiB · ${cpus} vCPU${bootCfg.zram ? " · zram" : ""}`;
+      telComputeEl.textContent = `${vm.memoryMiB} MiB · ${cpus} vCPU${bootCfg.init === "systemd" ? " · systemd" : ""}${bootCfg.zram ? " · zram" : ""}`;
       telReadEl.textContent = read;
       telWriteEl.textContent = formatBytes(s.block.bytesWritten);
       telNetEl.textContent = s.net ? `${s.net.tcpOpened} TCP · ${s.net.dns} DNS` : "disabled";
@@ -717,6 +735,11 @@ function syncSettingsUi(): void {
     btn.classList.toggle("active", prefs.cpus === val || (!bootCfg.useWorker && val === 1));
   }
 
+  for (const btn of segInit.querySelectorAll<HTMLButtonElement>("button[data-init]")) {
+    btn.classList.toggle("active", btn.dataset.init === prefs.init);
+  }
+  syncWelcomeInitUi();
+
   chkZram.checked = prefs.zram || prefs.memoryMiB <= 512;
   chkZram.disabled = prefs.memoryMiB <= 512;
 
@@ -741,7 +764,10 @@ function syncSettingsUi(): void {
   if (!vmStarted) {
     bootCfg = resolveBootConfig(prefs);
     updateNetChip();
-    setVmStatus("idle", `Ready · ${bootCfg.memoryMiB} MiB · ${bootCfg.cpus} vCPU`);
+    setVmStatus(
+      "idle",
+      `Ready · ${bootCfg.memoryMiB} MiB · ${bootCfg.cpus} vCPU${bootCfg.init === "systemd" ? " · systemd" : ""}`,
+    );
   }
 
   const needsReboot = vmStarted && bootConfigDiffers(bootCfg, prefs);
@@ -867,6 +893,7 @@ async function boot(): Promise<void> {
           cpus: bootCfg.cpus,
           memoryMiB: bootCfg.memoryMiB,
           zram: bootCfg.zram,
+          ...(bootCfg.init === "systemd" ? { cmdline: "console=hvc0 rdinit=/init azl.init=systemd" } : {}),
           distro: distroSpec,
           disks: [
             {
@@ -906,6 +933,7 @@ async function boot(): Promise<void> {
         kernel: mod,
         memoryMiB: bootCfg.memoryMiB,
         zram: bootCfg.zram,
+        ...(bootCfg.init === "systemd" ? { cmdline: `${bootInfo.cmdline} azl.init=systemd` } : {}),
         distro: distroSpec,
         disks,
         net: bootCfg.netEnabled ? new NetStack({ backend: wispBackend(bootCfg.wispUrl) }) : undefined,
@@ -1154,6 +1182,14 @@ for (const btn of segCpus.querySelectorAll<HTMLButtonElement>("button[data-cpus]
   });
 }
 
+for (const btn of segInit.querySelectorAll<HTMLButtonElement>("button[data-init]")) {
+  btn.addEventListener("click", () => {
+    prefs.init = btn.dataset.init as InitMode;
+    savePrefs(prefs);
+    syncSettingsUi();
+  });
+}
+
 chkZram.addEventListener("change", () => {
   prefs.zram = chkZram.checked;
   savePrefs(prefs);
@@ -1263,6 +1299,14 @@ btnWelcomeStart.addEventListener("click", () => {
     closeWelcomeOverlay();
   }
 });
+
+for (const btn of welcomeSegInit.querySelectorAll<HTMLButtonElement>("button[data-init]")) {
+  btn.addEventListener("click", () => {
+    prefs.init = btn.dataset.init as InitMode;
+    savePrefs(prefs);
+    syncSettingsUi();
+  });
+}
 
 btnWelcomeSettings.addEventListener("click", () => {
   welcomeOverlayEl.hidden = true;

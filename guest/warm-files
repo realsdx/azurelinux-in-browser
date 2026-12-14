@@ -2,6 +2,7 @@
 etc/dnf/dnf.conf
 etc/dnf/protected.d/setup.conf
 etc/dnf/protected.d/sudo.conf
+etc/dnf/protected.d/systemd.conf
 etc/pki/tls/openssl.cnf
 etc/pki/tls/openssl.d/symcrypt_prov.cnf
 etc/yum.repos.d/azurelinux-preview.repo
@@ -70,6 +71,7 @@ usr/share/dnf5/aliases.d/compatibility.conf
 usr/share/dnf5/libdnf.conf.d/20-azurelinux-defaults.conf
 usr/share/dnf5/libdnf.conf.d/protect-setup.conf
 usr/share/dnf5/libdnf.conf.d/protect-sudo.conf
+usr/share/dnf5/libdnf.conf.d/protect-systemd.conf
 var/cache/libdnf5/azurelinux-base-0ac2b5581b4acb17/repodata/repomd.xml
 var/cache/libdnf5/azurelinux-cloud-native-04489ce0d848de5f/repodata/repomd.xml
 var/cache/libdnf5/azurelinux-cloud-native-04489ce0d848de5f/solv/azurelinux-cloud-native.solv

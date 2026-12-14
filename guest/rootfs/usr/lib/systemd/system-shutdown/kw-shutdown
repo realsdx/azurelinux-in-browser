@@ -1,0 +1,2 @@
+#!/bin/sh
+/usr/lib/kw/shutdown 2>/dev/null || true

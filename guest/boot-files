@@ -15,8 +15,10 @@ etc/gshadow
 etc/gshadow-
 etc/host.conf
 etc/hostname
+etc/inittab
 etc/inputrc
 etc/ld.so.cache
+etc/machine-id
 etc/passwd
 etc/profile
 etc/profile.d/colorgrep.sh
@@ -58,6 +60,8 @@ usr/lib/locale/C.utf8/LC_PAPER
 usr/lib/locale/C.utf8/LC_TELEPHONE
 usr/lib/locale/C.utf8/LC_TIME
 usr/lib/os-release
+usr/lib/systemd/profile.d/70-systemd-shell-extra.sh
+usr/lib/systemd/profile.d/80-systemd-osc-context.sh
 usr/lib64/gconv/gconv-modules.cache
 usr/lib64/libacl.so.1.2.2400
 usr/lib64/libattr.so.1.1.2600

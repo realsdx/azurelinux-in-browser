@@ -79,6 +79,12 @@ try {
     "for f in iconvconfig ldconfig chroot alternatives; do [ -x /usr/sbin/$f ] || exit 1; done",
   ]);
 
+  const compat = await runCheck("container readiness (/dev/net/tun 0666 + subuid/subgid + PID 1 kw-init)", "sh", [
+    "-c",
+    `[ "$(stat -c %a /dev/net/tun)" = "666" ] && grep -q '^user:100000:65536$' /etc/subuid && grep -q '^user:100000:65536$' /etc/subgid && [ "$(cat /proc/1/comm)" = "kw-init" ]`,
+  ]);
+  assert(compat.exitCode === 0, "container readiness check failed");
+
   const ossl = await runCheck(
     "OpenSSL + SymCrypt provider + crypto",
     "bash",
@@ -125,7 +131,42 @@ try {
     console.log("  SKIP  network tests (--no-net)");
   }
 
-  console.log("\nAll Azure Linux 4.0 smoke tests passed!");
+  console.log("\nAll fast-boot (kw-init) smoke tests passed!");
 } finally {
   await vm.stop();
+}
+
+// Verify opt-in systemd boot (azl.init=systemd) + clean poweroff.
+console.log("\nVerifying opt-in systemd mode (azl.init=systemd)...");
+const tSys = Date.now();
+const sysVm = await createKernel({
+  distro: IMAGE,
+  cmdline: "console=hvc0 rdinit=/init azl.init=systemd",
+  memoryMiB: 1024,
+  log: () => {},
+});
+try {
+  const sysState = await sysVm.exec("bash", [
+    "-c",
+    `state=$(systemctl is-system-running --wait 2>&1 || true); failed=$(systemctl --failed --no-legend | wc -l); echo "pid1=$(cat /proc/1/comm) state=$state failed=$failed"`,
+  ], { timeout: 60_000 });
+  const ms = Date.now() - tSys;
+  assert(sysState.exitCode === 0, `systemd exec failed: ${sysState.stderr}`);
+  const out = sysState.stdout.trim();
+  assert(out.includes("pid1=systemd"), `expected PID 1 systemd, got: ${out}`);
+  assert(out.includes("state=running"), `expected systemd state=running, got: ${out}`);
+  assert(out.includes("failed=0"), `expected 0 failed units, got: ${out}`);
+  console.log(`  PASS  opt-in systemd PID 1 (${out}, ${ms} ms)`);
+
+  const tOff = Date.now();
+  void sysVm.exec("poweroff", [], { timeout: 15_000 }).catch(() => {});
+  const exited = await Promise.race([
+    sysVm.exited,
+    new Promise((_, rej) => setTimeout(() => rej(new Error("systemd poweroff timed out")), 15_000)),
+  ]);
+  assert(exited.kind === "halt" && exited.code === 0, `unexpected systemd poweroff exit: ${JSON.stringify(exited)}`);
+  console.log(`  PASS  clean systemd poweroff (${Date.now() - tOff} ms)`);
+  console.log("\nAll Azure Linux 4.0 smoke tests passed!");
+} finally {
+  await sysVm.stop();
 }

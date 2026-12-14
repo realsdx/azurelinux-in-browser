@@ -1,4 +1,7 @@
 #!/bin/sh
+if [ "$(cat /proc/1/comm 2>/dev/null)" = "systemd" ]; then
+	exec sudo -n /usr/bin/systemctl poweroff "$@"
+fi
 trap 'exit 0' TERM
 if [ "$(id -u)" != 0 ]; then
 	sudo -n /usr/local/sbin/poweroff "$@"

@@ -23,6 +23,8 @@
     "which",
     "gawk",
     "ncurses",
-    "openssl"
+    "openssl",
+    "systemd",
+    "dbus-broker"
   ]
 }

@@ -28,6 +28,7 @@ let mem = 1024;
 let cpus = 1;
 let dataPath = null;
 let netEnabled = true;
+let useSystemd = false;
 let imagePath = DEFAULT_IMAGE;
 const mounts = {};
 
@@ -37,6 +38,7 @@ while (args.length) {
   else if (a === "--cpus") cpus = Number(args.shift());
   else if (a === "--data") dataPath = args.shift();
   else if (a === "--no-net") netEnabled = false;
+  else if (a === "--systemd") useSystemd = true;
   else if (a === "--image") imagePath = args.shift();
   else if (a === "--mount") {
     const spec = args.shift();
@@ -44,7 +46,7 @@ while (args.length) {
     if (!host || !guest) throw new Error(`Invalid --mount ${spec}, expected HOST:GUEST`);
     mounts[guest] = nodeFs(path.resolve(host));
   } else if (a === "--help" || a === "-h") {
-    console.log("Usage: node scripts/cli.mjs [--mem 1024] [--cpus 1] [--data data.img] [--image FILE] [--no-net] [--mount HOST:GUEST]");
+    console.log("Usage: node scripts/cli.mjs [--mem 1024] [--cpus 1] [--data data.img] [--systemd] [--image FILE] [--no-net] [--mount HOST:GUEST]");
     process.exit(0);
   } else {
     throw new Error(`Unknown option: ${a} (use --help)`);
@@ -71,6 +73,7 @@ if (dataPath) {
 
 const vm = await createKernel({
   distro: imagePath,
+  ...(useSystemd ? { cmdline: "console=hvc0 rdinit=/init azl.init=systemd" } : {}),
   memoryMiB: mem,
   cpus,
   disks,

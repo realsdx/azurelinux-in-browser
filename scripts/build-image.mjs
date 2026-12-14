@@ -213,6 +213,18 @@ function stageBase(layerPath, stageDir) {
       `${bashrcText}\n# unkernel: load kw profile hooks in interactive non-login shells\n[ -r /usr/lib/kw/shrc ] && . /usr/lib/kw/shrc\n`,
     );
   }
+
+  // Only invoke hostnamectl from /etc/profile when systemd is actually PID 1;
+  // otherwise it fails after loading ~4 MiB of systemd/crypto libraries on every login.
+  const profile = path.join(stageDir, "etc", "profile");
+  const profileText = readFileSync(profile, "utf8");
+  const hostnamectlLine = "HOSTNAME=$(/usr/bin/hostnamectl --transient 2>/dev/null) || \\";
+  if (profileText.includes(hostnamectlLine) && !profileText.includes("[ -d /run/systemd/system ] &&")) {
+    writeFileSync(
+      profile,
+      profileText.replace(hostnamectlLine, `[ -d /run/systemd/system ] && ${hostnamectlLine}`),
+    );
+  }
 }
 
 function applyDeltaTar(tarPath, goneFile, stageDir) {
@@ -292,11 +304,24 @@ with tarfile.open(tar_path) as t:
     stageDir,
   ]);
 
+  // Always keep /usr/sbin/init -> /usr/local/sbin/kw-init (systemd RPM overwrites it).
   const sbinInit = path.join(stageDir, "usr", "sbin", "init");
-  if (!existsSync(sbinInit)) {
-    rmSync(sbinInit, { force: true });
-    symlinkSync("/usr/local/sbin/kw-init", sbinInit);
+  rmSync(sbinInit, { force: true });
+  symlinkSync("/usr/local/sbin/kw-init", sbinInit);
+
+  // Wire unkernel's opt-in systemd units and mask serial-getty@hvc0 (avoids 90s udev wait).
+  const sysDir = path.join(stageDir, "etc", "systemd", "system");
+  const wantsDir = path.join(sysDir, "multi-user.target.wants");
+  mkdirSync(wantsDir, { recursive: true });
+  const maskGetty = path.join(sysDir, "serial-getty@hvc0.service");
+  rmSync(maskGetty, { force: true });
+  symlinkSync("/dev/null", maskGetty);
+  for (const unit of ["kw-console.service", "kw-runtime.service"]) {
+    const link = path.join(wantsDir, unit);
+    rmSync(link, { force: true });
+    symlinkSync(`/etc/systemd/system/${unit}`, link);
   }
+
   run("chmod", ["-R", "u+rwX", stageDir]);
 
   // Compact SQLite RPM database (removes free pages left by RPM upgrades, zero behavioral change).
@@ -480,6 +505,15 @@ function addDefaultUser(stageDir) {
     if (!/^user:/m.test(gshadow)) {
       gshadow += "user:!::\n";
       writeFileSync(gshadowPath, gshadow);
+    }
+  }
+
+  // Standard subordinate UID/GID ranges for rootless containers (podman/buildah).
+  for (const sub of ["subuid", "subgid"]) {
+    const p = path.join(stageDir, "etc", sub);
+    const existing = existsSync(p) ? readFileSync(p, "utf8") : "";
+    if (!/^user:/m.test(existing)) {
+      writeFileSync(p, `${existing}user:100000:65536\n`);
     }
   }
 
@@ -730,6 +764,8 @@ async function main() {
     "etc/sudoers.d/kw-user=0440",
     "--mode",
     "home/user=0700",
+    "--mode",
+    "usr/lib/systemd/system-shutdown/kw-shutdown=0755",
     "--keep-mtime",
     "var/cache/libdnf5",
   ];

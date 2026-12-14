@@ -1,0 +1,13 @@
+[Unit]
+Description=unkernel networking and vsock tty server
+After=local-fs.target
+
+[Service]
+Type=simple
+ExecStartPre=-/usr/lib/kw/net background
+ExecStart=/usr/bin/kwbox tty serve
+TimeoutStopSec=3s
+Restart=always
+
+[Install]
+WantedBy=multi-user.target

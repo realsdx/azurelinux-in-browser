@@ -1,0 +1,17 @@
+[Unit]
+Description=unkernel hvc0 login shell
+After=local-fs.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/kwbox tty login
+StandardInput=tty-force
+StandardOutput=inherit
+StandardError=inherit
+TTYPath=/dev/hvc0
+KillSignal=SIGHUP
+TimeoutStopSec=3s
+Restart=always
+
+[Install]
+WantedBy=multi-user.target

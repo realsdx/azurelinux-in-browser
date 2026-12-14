@@ -154,6 +154,17 @@
               </li>
             </ul>
 
+            <div class="welcome-init" id="welcome-init-row">
+              <div class="welcome-init-info">
+                <strong>Startup mode</strong>
+                <span id="welcome-init-hint">Fast shell via minimal init (~150 ms) — best for quick CLI &amp; dnf5.</span>
+              </div>
+              <div class="segmented" id="welcome-seg-init" role="radiogroup" aria-label="Startup mode">
+                <button type="button" data-init="fast">Fast</button>
+                <button type="button" data-init="systemd">systemd</button>
+              </div>
+            </div>
+
             <div class="welcome-footer">
               <div class="welcome-actions">
                 <button type="button" id="btn-welcome-settings" class="btn-ghost">Settings</button>
@@ -356,6 +367,17 @@
                 <button type="button" data-cpus="1">1</button>
                 <button type="button" data-cpus="2">2</button>
                 <button type="button" data-cpus="4">4</button>
+              </div>
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-info">
+                <label>Init System (PID 1)</label>
+                <span>Fast kw-init (~150 ms) or full systemd (~2.2 s)</span>
+              </div>
+              <div class="segmented" id="seg-init" role="radiogroup" aria-label="Init system">
+                <button type="button" data-init="fast">Fast</button>
+                <button type="button" data-init="systemd">systemd</button>
               </div>
             </div>
 
