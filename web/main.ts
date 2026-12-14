@@ -42,8 +42,9 @@ import { MAX_TABS, TerminalManager, type TabInfo } from "./terminals.ts";
 import "./style.css";
 
 const DATA_DISK_NAME = "azl4-kwdata";
-const DISTRO_INDEX_URL = "/distros/distros.json";
-const DEFAULT_DISTRO_URL = "/distros/azurelinux.erofs";
+const DISTRO_BASE_URL = (import.meta.env.VITE_DISTRO_BASE_URL?.trim() || "/distros").replace(/\/$/, "");
+const DISTRO_INDEX_URL = `${DISTRO_BASE_URL}/distros.json`;
+const DEFAULT_DISTRO_URL = `${DISTRO_BASE_URL}/azurelinux.erofs`;
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -715,7 +716,7 @@ async function resolveDistroUrl(): Promise<{ url: string; sha256?: string }> {
       const entry = idx.distros?.find((d) => d.name === "azurelinux");
       if (entry) {
         return {
-          url: `/distros/${entry.hashedFile ?? entry.file}`,
+          url: `${DISTRO_BASE_URL}/${entry.hashedFile ?? entry.file}`,
           sha256: entry.sha256,
         };
       }

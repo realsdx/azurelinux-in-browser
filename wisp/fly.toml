@@ -1,0 +1,36 @@
+# Fly.io configuration for the standalone Wisp v1 server.
+# Deploy from the wisp/ directory:
+#   fly launch --no-deploy
+#   fly secrets set WISP_ALLOWED_ORIGINS="https://azl.yourdomain.com"
+#   fly deploy --ha=false
+
+app = "azl4-wisp"
+primary_region = "iad"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  PORT = "6001"
+  WISP_PATH = "/"
+  WISP_TRUST_PROXY = "1"
+  WISP_ALLOWED_PORTS = "80,443"
+  WISP_ALLOW_UDP = "0"
+
+[http_service]
+  internal_port = 6001
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+  processes = ["app"]
+
+  [[http_service.checks]]
+    interval = "30s"
+    timeout = "5s"
+    method = "GET"
+    path = "/healthz"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"

@@ -43,7 +43,9 @@ pnpm test          # end-to-end checks
 
 - `scripts/build-image.mjs` downloads the pinned container image, installs a few base packages inside unkernel, and packs the result into a compressed EROFS image laid out in boot order.
 - The browser reads that image on demand over HTTP Range requests and puts a writable persistent disk on top of it.
-- Guest network traffic goes over a WebSocket (using the Wisp protocol) to a small proxy in `scripts/wisp-server.ts`. That proxy is meant for local development only, so don't expose it publicly.
+- Guest network traffic goes over a WebSocket (using the Wisp protocol) to a small proxy in `scripts/wisp-server.ts` (for local dev) or the standalone hardened server in [`wisp/`](wisp/) (for public deployments).
+
+See [`docs/guide.md`](docs/guide.md) for networking details, running your own Wisp server, and deploying on Cloudflare.
 
 ## License
 

@@ -37,6 +37,10 @@ export function defaultCpus(): number {
 }
 
 export function defaultWispUrl(): string {
+  const configured = import.meta.env.VITE_WISP_URL?.trim();
+  if (configured && isValidWispUrl(configured)) {
+    return configured;
+  }
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
   return `${proto}//${location.host}/wisp/`;
 }
