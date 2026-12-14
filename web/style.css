@@ -1628,6 +1628,7 @@ button:disabled {
 }
 
 .meter-track {
+  position: relative;
   height: 5px;
   border-radius: 999px;
   background: var(--border-strong);
@@ -1635,11 +1636,25 @@ button:disabled {
 }
 
 .meter-fill {
+  position: relative;
   height: 100%;
   width: 0%;
   border-radius: 999px;
   background: var(--accent);
   transition: width 0.25s ease;
+}
+
+.meter-fill.cache {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: color-mix(in srgb, var(--accent) 36%, transparent);
+}
+
+.meter-sub {
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
 }
 
 /* ── Modals ─────────────────────────────────────────────────────────── */

@@ -366,7 +366,11 @@
       <div class="tel-meters" id="tel-meters">
         <div class="meter-block">
           <div class="meter-head"><span>Guest RAM</span><span id="tel-ram-text">checking…</span></div>
-          <div class="meter-track"><div class="meter-fill" id="tel-ram-bar"></div></div>
+          <div class="meter-track">
+            <div class="meter-fill cache" id="tel-ram-cache-bar"></div>
+            <div class="meter-fill" id="tel-ram-bar"></div>
+          </div>
+          <div class="meter-sub" id="tel-ram-detail"></div>
         </div>
         <div class="meter-block">
           <div class="meter-head"><span>Persistent /data</span><span id="tel-disk-text">checking…</span></div>

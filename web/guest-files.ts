@@ -11,6 +11,7 @@ export interface GuestFileEntry {
 export interface GuestResources {
   memTotalBytes: number;
   memAvailBytes: number;
+  memCacheBytes: number;
   swapTotalBytes: number;
   swapUsedBytes: number;
   diskTotalBytes: number;
@@ -111,10 +112,14 @@ done`;
 
 const RESOURCES_SH = `awk '
   /^MemTotal:/ { mt = $2 * 1024 }
+  /^MemFree:/ { mf = $2 * 1024 }
   /^MemAvailable:/ { ma = $2 * 1024 }
   /^SwapTotal:/ { st = $2 * 1024 }
   /^SwapFree:/ { sf = $2 * 1024 }
-  END { printf "%d %d %d %d\\n", mt, ma, st, (st > sf ? st - sf : 0) }
+  END {
+    cache = (ma > mf ? ma - mf : 0)
+    printf "%d %d %d %d %d\\n", mt, ma, cache, st, (st > sf ? st - sf : 0)
+  }
 ' /proc/meminfo
 df -B1 /data 2>/dev/null | awk 'NR==2 { printf "%s %s %s\\n", $2, $3, $4 }'`;
 
@@ -248,11 +253,12 @@ export async function queryGuestResources(vm: KernelHandle): Promise<GuestResour
     const r = await vm.exec("/bin/sh", ["-c", RESOURCES_SH], { timeout: 5000 });
     if (r.exitCode !== 0) return null;
     const lines = r.stdout.trim().split("\n");
-    const [mt, ma, st, su] = (lines[0] ?? "").trim().split(/\s+/).map(Number);
+    const [mt, ma, mc, st, su] = (lines[0] ?? "").trim().split(/\s+/).map(Number);
     const [dt, du, da] = (lines[1] ?? "").trim().split(/\s+/).map(Number);
     return {
       memTotalBytes: Number.isFinite(mt) ? mt : 0,
       memAvailBytes: Number.isFinite(ma) ? ma : 0,
+      memCacheBytes: Number.isFinite(mc) ? mc : 0,
       swapTotalBytes: Number.isFinite(st) ? st : 0,
       swapUsedBytes: Number.isFinite(su) ? su : 0,
       diskTotalBytes: Number.isFinite(dt) ? dt : 0,

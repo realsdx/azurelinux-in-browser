@@ -157,6 +157,8 @@ const telNetEl = $<HTMLElement>("tel-net");
 const telJitEl = $<HTMLElement>("tel-jit");
 const telRamText = $<HTMLSpanElement>("tel-ram-text");
 const telRamBar = $<HTMLDivElement>("tel-ram-bar");
+const telRamCacheBar = $<HTMLDivElement>("tel-ram-cache-bar");
+const telRamDetail = $<HTMLDivElement>("tel-ram-detail");
 const telDiskText = $<HTMLSpanElement>("tel-disk-text");
 const telDiskBar = $<HTMLDivElement>("tel-disk-bar");
 
@@ -854,6 +856,9 @@ function updateHostTelemetry(): void {
 async function refreshGuestMeters(): Promise<void> {
   if (!vm || !vmReady) {
     telRamText.textContent = "not running";
+    telRamDetail.textContent = "";
+    telRamBar.style.width = "0%";
+    telRamCacheBar.style.width = "0%";
     telDiskText.textContent = "not running";
     storageUsageText.textContent = "launch VM to check";
     return;
@@ -865,16 +870,21 @@ async function refreshGuestMeters(): Promise<void> {
   const res = await queryGuestResources(vm);
   if (!res) {
     telRamText.textContent = "unavailable";
+    telRamDetail.textContent = "";
     telDiskText.textContent = "unavailable";
     storageUsageText.textContent = "unavailable";
     return;
   }
 
   if (res.memTotalBytes > 0) {
-    const used = Math.max(0, res.memTotalBytes - res.memAvailBytes);
-    const pct = Math.min(100, Math.round((used / res.memTotalBytes) * 100));
-    telRamText.textContent = `${formatBytes(used)} / ${formatBytes(res.memTotalBytes)} (${pct}%)`;
-    telRamBar.style.width = `${pct}%`;
+    const active = Math.max(0, res.memTotalBytes - res.memAvailBytes);
+    const cache = Math.min(Math.max(0, res.memTotalBytes - active), res.memCacheBytes);
+    const activePct = Math.min(100, Math.round((active / res.memTotalBytes) * 100));
+    const totalPct = Math.min(100, Math.round(((active + cache) / res.memTotalBytes) * 100));
+    telRamText.textContent = `${formatBytes(active)} / ${formatBytes(res.memTotalBytes)} (${activePct}%)`;
+    telRamBar.style.width = `${activePct}%`;
+    telRamCacheBar.style.width = `${totalPct}%`;
+    telRamDetail.textContent = `Page cache ${formatBytes(cache)} · browser tab keeps peak Wasm RAM until reload`;
   }
   if (res.diskTotalBytes > 0) {
     const pct = Math.min(100, Math.round((res.diskUsedBytes / res.diskTotalBytes) * 100));
