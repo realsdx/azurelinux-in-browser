@@ -2,8 +2,12 @@
   "name": "exp-unkernel-azlinux",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "description": "Experimental Azure Linux 4.0 (aarch64) running in the browser on unkernel's Linux-in-Wasm kernel",
+  "engines": {
+    "node": ">=24.20"
+  },
   "scripts": {
     "build:image": "node scripts/build-image.mjs",
     "build:image:minimal": "node scripts/build-image.mjs --minimal",

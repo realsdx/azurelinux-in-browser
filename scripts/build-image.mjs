@@ -216,26 +216,55 @@ function stageBase(layerPath, stageDir) {
 }
 
 function applyDeltaTar(tarPath, goneFile, stageDir) {
+  const stageRoot = path.resolve(stageDir);
   const gone = readFileSync(goneFile, "utf8")
     .split("\n")
     .map((s) => s.trim())
     .filter(Boolean);
-  for (const rel of gone) {
-    rmSync(path.join(stageDir, rel.replace(/^\.\//, "")), { recursive: true, force: true });
+  for (const rawRel of gone) {
+    let rel = rawRel;
+    while (rel.startsWith("./")) rel = rel.slice(2);
+    rel = rel.replace(/^\/+/, "");
+    if (!rel || rel === ".") continue;
+    const dst = path.resolve(stageRoot, rel);
+    if (dst !== stageRoot && dst.startsWith(`${stageRoot}${path.sep}`)) {
+      rmSync(dst, { recursive: true, force: true });
+    }
   }
   run("python3", [
     "-c",
     `
 import os, shutil, sys, tarfile
-tar_path, stage = sys.argv[1], sys.argv[2]
+tar_path, stage = sys.argv[1], os.path.realpath(sys.argv[2])
+
+def safe_rel(name):
+    rel = name
+    while rel.startswith("./"):
+        rel = rel[2:]
+    rel = rel.lstrip("/")
+    if not rel or rel == ".":
+        return ""
+    parts = [p for p in rel.split("/") if p and p != "."]
+    if any(p == ".." for p in parts):
+        raise ValueError(f"unsafe tar path: {name}")
+    return "/".join(parts)
+
+def safe_dst(rel):
+    dst = os.path.normpath(os.path.join(stage, rel))
+    if os.path.commonpath([stage, dst]) != stage:
+        raise ValueError(f"tar path escapes stage: {rel}")
+    return dst
+
 with tarfile.open(tar_path) as t:
     for m in t.getmembers():
-        rel = m.name.lstrip("./")
-        if not rel or rel == ".":
+        rel = safe_rel(m.name)
+        if not rel:
             continue
-        dst = os.path.join(stage, rel)
+        dst = safe_dst(rel)
         parent = os.path.dirname(dst)
         os.makedirs(parent, exist_ok=True)
+        if os.path.commonpath([stage, os.path.realpath(parent)]) != stage:
+            raise ValueError(f"parent symlink escapes stage: {rel}")
         if m.isdir():
             if os.path.islink(dst) or (os.path.exists(dst) and not os.path.isdir(dst)):
                 os.unlink(dst)
@@ -247,7 +276,7 @@ with tarfile.open(tar_path) as t:
                 shutil.rmtree(dst)
             os.symlink(m.linkname, dst)
         elif m.islnk():
-            target = os.path.join(stage, m.linkname.lstrip("./"))
+            target = safe_dst(safe_rel(m.linkname))
             if os.path.lexists(dst):
                 os.unlink(dst)
             os.link(target, dst)
@@ -570,7 +599,7 @@ async function recordBootAndWarmLists(tools, tarPath, uuid) {
   // Keep small files first, then larger (>1 MiB); exclude primary.xml.gz (31 MiB) from background prefetch.
   const sizesJson = capture("python3", [
     "-c",
-    `import json, sys, tarfile; print(json.dumps({m.name.lstrip("./"): m.size for m in tarfile.open(sys.argv[1]) if m.isreg()}))`,
+    `import json, sys, tarfile; print(json.dumps({(m.name[2:] if m.name.startswith("./") else m.name.lstrip("/")): m.size for m in tarfile.open(sys.argv[1]) if m.isreg()}))`,
     tarPath,
   ]);
   const sizes = JSON.parse(sizesJson);

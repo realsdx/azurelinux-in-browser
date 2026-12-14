@@ -68,9 +68,15 @@ function azureLinuxDevPlugin(): Plugin {
 
       const pathname = (req.url ?? "").split("?")[0];
       if (!pathname.startsWith("/distros/")) return next();
-      const name = path.basename(pathname);
-      const isHashedErofs = /^azurelinux-[0-9a-f]{16}\.erofs$/.test(name);
-      let filePath = path.join(DIST_DIR, name);
+      const rel = pathname.slice("/distros/".length);
+      const isHashedErofs = /^azurelinux-[0-9a-f]{16}\.erofs$/.test(rel);
+      const isAllowed = rel === "distros.json" || rel === "azurelinux.erofs" || isHashedErofs;
+      if (!isAllowed) {
+        res.statusCode = 404;
+        res.end(`Not found: ${pathname}`);
+        return;
+      }
+      let filePath = path.join(DIST_DIR, rel);
       // Map content-hashed /distros/azurelinux-<hash>.erofs -> dist/azurelinux.erofs in dev/preview.
       if (!existsSync(filePath) && isHashedErofs) {
         filePath = path.join(DIST_DIR, "azurelinux.erofs");
@@ -101,7 +107,7 @@ function azureLinuxDevPlugin(): Plugin {
 
 export default defineConfig({
   server: {
-    host: true,
+    host: "127.0.0.1",
     port: 5173,
     headers: {
       "Cross-Origin-Opener-Policy": "same-origin",

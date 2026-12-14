@@ -41,6 +41,15 @@ export function defaultWispUrl(): string {
   return `${proto}//${location.host}/wisp/`;
 }
 
+export function isValidWispUrl(raw: string): boolean {
+  try {
+    const u = new URL(raw);
+    return u.protocol === "ws:" || u.protocol === "wss:";
+  } catch {
+    return false;
+  }
+}
+
 export function defaultPrefs(): UserPrefs {
   return {
     memoryMiB: 1024,
@@ -72,7 +81,8 @@ export function loadPrefs(): UserPrefs {
       base.netEnabled = parsed.netEnabled;
     }
     if (typeof parsed.wispUrl === "string") {
-      base.wispUrl = parsed.wispUrl.trim();
+      const trimmed = parsed.wispUrl.trim();
+      base.wispUrl = trimmed && isValidWispUrl(trimmed) ? trimmed : "";
     }
     if (parsed.theme === "dark" || parsed.theme === "light") {
       base.theme = parsed.theme;
@@ -110,7 +120,8 @@ export function resolveBootConfig(prefs: UserPrefs, search = location.search): E
   const netEnabled = netParam !== null ? netParam !== "0" : prefs.netEnabled;
 
   const wispParam = params.get("wisp");
-  const wispUrl = (wispParam ?? prefs.wispUrl).trim() || defaultWispUrl();
+  const candidateWisp = (wispParam ?? prefs.wispUrl).trim();
+  const wispUrl = candidateWisp && isValidWispUrl(candidateWisp) ? candidateWisp : defaultWispUrl();
 
   const zramParam = params.get("zram");
   const zram = zramParam !== null ? zramParam !== "0" && zramParam !== "off" && zramParam !== "" : prefs.zram || memoryMiB <= 512;
@@ -130,7 +141,8 @@ export function resolveBootConfig(prefs: UserPrefs, search = location.search): E
 }
 
 export function bootConfigDiffers(active: EffectiveBootConfig, nextPrefs: UserPrefs): boolean {
-  const nextWisp = nextPrefs.wispUrl.trim() || defaultWispUrl();
+  const rawWisp = nextPrefs.wispUrl.trim();
+  const nextWisp = rawWisp && isValidWispUrl(rawWisp) ? rawWisp : defaultWispUrl();
   const nextCpus = active.useWorker ? Math.max(1, Math.min(maxSupportedCpus(), nextPrefs.cpus)) : 1;
   const nextZram = nextPrefs.zram || nextPrefs.memoryMiB <= 512;
   return (

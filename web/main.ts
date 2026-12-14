@@ -29,6 +29,7 @@ import {
   FONT_MIN,
   formatBytes,
   formatUptime,
+  isValidWispUrl,
   loadPrefs,
   maxSupportedCpus,
   resolveBootConfig,
@@ -731,7 +732,17 @@ async function boot(): Promise<void> {
   setVmStatus("booting", "Starting Azure Linux 4.0…");
 
   netDotEl.classList.toggle("off", !bootCfg.netEnabled);
-  netStatusEl.textContent = bootCfg.netEnabled ? "Wisp" : "Offline";
+  if (!bootCfg.netEnabled) {
+    netStatusEl.textContent = "Offline";
+  } else if (bootCfg.wispUrl !== defaultWispUrl()) {
+    let label = "custom";
+    try {
+      label = new URL(bootCfg.wispUrl).host;
+    } catch {}
+    netStatusEl.textContent = `Wisp (${label})`;
+  } else {
+    netStatusEl.textContent = "Wisp";
+  }
   btnNetChip.title = bootCfg.netEnabled ? `Wisp proxy: ${bootCfg.wispUrl}` : "Network disabled (click to configure)";
 
   const supportPromise = checkSupport();
@@ -1063,7 +1074,14 @@ chkNet.addEventListener("change", () => {
 });
 
 inputWisp.addEventListener("input", () => {
-  prefs.wispUrl = inputWisp.value.trim();
+  const val = inputWisp.value.trim();
+  if (val && !isValidWispUrl(val)) {
+    inputWisp.setCustomValidity("Must start with ws:// or wss://");
+    inputWisp.reportValidity();
+    return;
+  }
+  inputWisp.setCustomValidity("");
+  prefs.wispUrl = val;
   savePrefs(prefs);
   syncSettingsUi();
 });

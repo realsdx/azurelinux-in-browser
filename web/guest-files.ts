@@ -211,7 +211,17 @@ export async function uploadFileToGuest(
   throw new Error(`${file.name}: ${detail}`);
 }
 
+const MAX_DOWNLOAD_BYTES = 256 * 1024 * 1024; // 256 MiB browser Blob safety cap
+
 export async function downloadFileFromGuest(vm: KernelHandle, filePath: string): Promise<number> {
+  const st = await vm.exec("/usr/bin/stat", ["-Lc", "%s", "--", filePath], { timeout: 5000 });
+  if (st.exitCode !== 0) {
+    throw new Error(st.stderr.trim() || `Cannot stat ${filePath}`);
+  }
+  const expectedBytes = Number(st.stdout.trim());
+  if (Number.isFinite(expectedBytes) && expectedBytes > MAX_DOWNLOAD_BYTES) {
+    throw new Error(`File is too large for browser download (${Math.round(expectedBytes / 1048576)} MiB > 256 MiB limit)`);
+  }
   const proc = await vm.spawn("/bin/cat", ["--", filePath], { pty: false });
   const [blob, stderr] = await Promise.all([
     new Response(proc.stdout).blob(),
