@@ -1,38 +1,401 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Azure Linux 4.0 in the Browser (unkernel)</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Azure Linux 4.0 · Browser Workbench</title>
+    <script>
+      try {
+        const raw = localStorage.getItem("azl4.prefs.v1");
+        if (raw) {
+          const p = JSON.parse(raw);
+          if (p && p.theme === "light") document.documentElement.setAttribute("data-theme", "light");
+        }
+      } catch {}
+    </script>
   </head>
   <body>
     <header class="topbar">
-      <div class="brand">
-        <span class="dot" id="status-dot"></span>
-        <h1>Azure Linux 4.0</h1>
-        <span class="badge">aarch64 · unkernel wasm</span>
+      <div class="topbar-left">
+        <div class="brand">
+          <span class="dot" id="status-dot" title="VM status"></span>
+          <h1>Azure Linux 4.0</h1>
+          <span class="arch-tag">aarch64</span>
+        </div>
+
+        <span class="divider" aria-hidden="true"></span>
+
+        <div class="tabstrip" role="tablist" aria-label="Terminal sessions">
+          <div id="tab-list" class="tab-list"></div>
+          <button
+            id="btn-new-tab"
+            class="icon-btn tab-add"
+            title="New shell tab (Ctrl+Shift+T)"
+            aria-label="New shell tab"
+            disabled
+          >
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round">
+              <path d="M8 3.25v9.5M3.25 8h9.5" />
+            </svg>
+          </button>
+        </div>
       </div>
-      <div class="meta">
-        <span id="status-text">Initializing…</span>
-        <span class="sep">|</span>
-        <span id="stats-text"></span>
-      </div>
-      <div class="actions">
-        <button id="btn-info" title="Run quick system inspection commands">Inspect</button>
-        <button id="btn-reboot" title="Reboot the VM">Reboot</button>
-        <button id="btn-reset" class="danger" title="Erase persistent data disk and reboot fresh">Reset Disk</button>
+
+      <div class="topbar-right">
+        <button id="btn-find" class="tool-btn" title="Find in terminal (Ctrl+Shift+F / ⌘F)" aria-label="Find in terminal">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="7" cy="7" r="4.5" />
+            <path d="M10.5 10.5L13.75 13.75" />
+          </svg>
+          <span class="tool-label">Find</span>
+        </button>
+
+        <button id="btn-files" class="tool-btn" title="Browse, upload & download guest files" aria-label="Files" aria-expanded="false">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M2 4.25A1.25 1.25 0 0 1 3.25 3h2.9l1.35 1.5h5.25A1.25 1.25 0 0 1 14 5.75v6A1.25 1.25 0 0 1 12.75 13h-9.5A1.25 1.25 0 0 1 2 11.75z" />
+          </svg>
+          <span class="tool-label">Files</span>
+        </button>
+
+        <button id="btn-settings" class="tool-btn" title="VM hardware, network, appearance & storage" aria-label="Settings">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" />
+            <circle cx="5.5" cy="4.5" r="1.4" fill="var(--surface)" />
+            <circle cx="10.5" cy="8" r="1.4" fill="var(--surface)" />
+            <circle cx="6.5" cy="11.5" r="1.4" fill="var(--surface)" />
+          </svg>
+          <span class="tool-label">Settings</span>
+        </button>
+
+        <button id="btn-reboot" class="icon-btn" title="Sync disk & reboot VM" aria-label="Reboot VM">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M13.25 8a5.25 5.25 0 1 1-1.2-3.35" />
+            <path d="M13.25 2.75v2.75h-2.75" />
+          </svg>
+        </button>
+
+        <button id="btn-fullscreen" class="icon-btn" title="Toggle fullscreen" aria-label="Toggle fullscreen">
+          <svg id="icon-fs-enter" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10" />
+          </svg>
+          <svg id="icon-fs-exit" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" hidden>
+            <path d="M6 2.5V6H2.5M13.5 6H10V2.5M10 13.5V10h3.5M2.5 10H6v3.5" />
+          </svg>
+        </button>
       </div>
     </header>
 
     <main class="stage">
-      <div id="terminal"></div>
+      <section class="term-wrap" id="term-wrap">
+        <div class="boot-progress" id="boot-progress" aria-hidden="true">
+          <div class="boot-progress-bar" id="boot-progress-bar"></div>
+        </div>
+
+        <div id="term-stack" class="term-stack"></div>
+
+        <div class="boot-pill" id="boot-pill" role="status" aria-live="polite">
+          <span class="spinner" aria-hidden="true"></span>
+          <span id="boot-pill-text">Starting Azure Linux 4.0…</span>
+        </div>
+
+        <div class="find-bar" id="find-bar" hidden role="search" aria-label="Find in terminal">
+          <input id="find-input" type="text" placeholder="Find in terminal…" autocomplete="off" spellcheck="false" />
+          <span class="find-count" id="find-count"></span>
+          <button id="find-case" class="find-btn" title="Match case" aria-pressed="false">Aa</button>
+          <button id="find-prev" class="find-btn" title="Previous match (Shift+Enter)" aria-label="Previous match">↑</button>
+          <button id="find-next" class="find-btn" title="Next match (Enter)" aria-label="Next match">↓</button>
+          <button id="find-close" class="find-btn" title="Close (Esc)" aria-label="Close find bar">×</button>
+        </div>
+
+        <div class="drop-overlay" id="drop-overlay" hidden>
+          <div class="drop-card">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 16V4m0 0-4 4m4-4 4 4" />
+              <path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+            </svg>
+            <strong id="drop-title">Drop files to upload</strong>
+            <span id="drop-sub">Files will be saved into your active directory</span>
+          </div>
+        </div>
+
+        <div class="state-overlay" id="state-overlay" hidden role="alertdialog" aria-modal="false">
+          <div class="state-card">
+            <h2 id="state-title">Azure Linux stopped</h2>
+            <p id="state-message"></p>
+            <div class="state-actions">
+              <button id="state-primary" class="btn-primary">Boot Again</button>
+              <button id="state-secondary" class="btn-ghost" hidden>Dismiss</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <aside class="files-drawer" id="files-drawer" hidden aria-label="Guest file browser">
+        <div class="drawer-header">
+          <div class="drawer-title">
+            <span>Files</span>
+            <span class="drawer-sub" id="files-count"></span>
+          </div>
+          <div class="drawer-actions">
+            <button id="btn-files-upload" class="icon-btn" title="Upload files into this directory" aria-label="Upload files">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M8 11V3m0 0L5.25 5.75M8 3l2.75 2.75M2.75 11.5v1.25c0 .41.34.75.75.75h9c.41 0 .75-.34.75-.75V11.5" />
+              </svg>
+            </button>
+            <button id="btn-files-refresh" class="icon-btn" title="Refresh directory" aria-label="Refresh directory">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M13 8a5 5 0 1 1-1.15-3.2M13 3v2.5h-2.5" />
+              </svg>
+            </button>
+            <button id="btn-files-close" class="icon-btn" title="Close Files" aria-label="Close Files">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+                <path d="M4 4l8 8M12 4l-8 8" />
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="drawer-nav">
+          <div class="quick-paths">
+            <button class="chip-btn" data-path="/home/user">~</button>
+            <button class="chip-btn" data-path="/tmp">/tmp</button>
+            <button class="chip-btn" data-path="/data">/data</button>
+            <button class="chip-btn" id="btn-files-up" title="Parent directory">↑ Up</button>
+          </div>
+          <div class="path-bar" id="files-path" title="Current guest directory">/home/user</div>
+        </div>
+
+        <div class="files-list" id="files-list" role="list"></div>
+
+        <div class="drawer-footer">
+          <label class="check-label">
+            <input type="checkbox" id="chk-files-hidden" />
+            <span>Hidden files</span>
+          </label>
+          <span class="drawer-hint">Drop files anywhere</span>
+        </div>
+        <input type="file" id="file-upload-input" multiple hidden />
+      </aside>
     </main>
 
+    <div class="touch-bar" id="touch-bar" aria-label="Quick terminal keys">
+      <button type="button" data-key="esc">Esc</button>
+      <button type="button" data-key="tab">Tab</button>
+      <button type="button" id="touch-ctrl" data-key="ctrl" aria-pressed="false">Ctrl</button>
+      <button type="button" data-key="left">←</button>
+      <button type="button" data-key="down">↓</button>
+      <button type="button" data-key="up">↑</button>
+      <button type="button" data-key="right">→</button>
+      <button type="button" data-key="pipe">|</button>
+      <button type="button" data-key="slash">/</button>
+      <button type="button" data-key="tilde">~</button>
+    </div>
+
     <footer class="statusbar">
-      <span>Network: <strong id="net-status">local Wisp proxy (/wisp/)</strong></span>
-      <span>Storage: <strong id="disk-status">checking…</strong></span>
-      <span class="hint">Try: <code>cat /etc/os-release</code> · <code>openssl list -providers</code> · <code>dnf info bash --cacheonly</code> · <code>dnf install -y jq</code></span>
+      <div class="status-left">
+        <button id="btn-telemetry" class="status-pill" title="View live VM & resource details" aria-expanded="false">
+          <span id="status-summary">Initializing…</span>
+        </button>
+      </div>
+
+      <div class="status-right">
+        <button id="btn-disk-chip" class="status-pill subtle" title="Persistent storage settings">
+          <span id="disk-status">Storage…</span>
+        </button>
+        <button id="btn-net-chip" class="status-pill subtle" title="Network & Wisp settings">
+          <span class="mini-dot" id="net-dot"></span>
+          <span id="net-status">Wisp</span>
+        </button>
+        <button id="btn-theme" class="status-icon-btn" title="Switch light / dark theme" aria-label="Toggle theme">
+          <svg id="icon-theme-sun" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" hidden>
+            <circle cx="8" cy="8" r="3" />
+            <path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1" />
+          </svg>
+          <svg id="icon-theme-moon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M13.2 9.9A5.5 5.5 0 0 1 6.1 2.8a5.5 5.5 0 1 0 7.1 7.1Z" />
+          </svg>
+        </button>
+      </div>
     </footer>
+
+    <!-- Telemetry Popover -->
+    <div class="popover popover-left" id="telemetry-popover" hidden role="dialog" aria-label="System telemetry">
+      <div class="popover-header">
+        <strong>System Telemetry</strong>
+        <span class="popover-badge" id="tel-mode">worker</span>
+      </div>
+      <div class="tel-grid">
+        <div class="tel-row"><span>Uptime</span><strong id="tel-uptime">—</strong></div>
+        <div class="tel-row"><span>Compute</span><strong id="tel-compute">—</strong></div>
+        <div class="tel-row"><span>EROFS / Disk Read</span><strong id="tel-read">—</strong></div>
+        <div class="tel-row"><span>Disk Written</span><strong id="tel-write">—</strong></div>
+        <div class="tel-row"><span>Network (TCP / DNS)</span><strong id="tel-net">—</strong></div>
+        <div class="tel-row"><span>JIT Blocks</span><strong id="tel-jit">—</strong></div>
+      </div>
+      <div class="tel-meters" id="tel-meters">
+        <div class="meter-block">
+          <div class="meter-head"><span>Guest RAM</span><span id="tel-ram-text">checking…</span></div>
+          <div class="meter-track"><div class="meter-fill" id="tel-ram-bar"></div></div>
+        </div>
+        <div class="meter-block">
+          <div class="meter-head"><span>Persistent /data</span><span id="tel-disk-text">checking…</span></div>
+          <div class="meter-track"><div class="meter-fill" id="tel-disk-bar"></div></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Settings Modal -->
+    <div class="modal-backdrop" id="settings-modal" hidden role="dialog" aria-modal="true" aria-labelledby="settings-title">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2 id="settings-title">Settings</h2>
+          <button id="btn-settings-close" class="icon-btn" aria-label="Close settings">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+              <path d="M4 4l8 8M12 4l-8 8" />
+            </svg>
+          </button>
+        </div>
+
+        <div class="modal-body">
+          <section class="settings-section">
+            <h3>Compute &amp; Network</h3>
+            <p class="url-override-note" id="url-override-note" hidden>
+              URL query parameters are active for this session; applying restarts without overrides.
+            </p>
+
+            <div class="setting-row">
+              <div class="setting-info">
+                <label>Memory (RAM)</label>
+                <span>1024 MiB default · 1536+ MiB for compilers</span>
+              </div>
+              <div class="segmented" id="seg-memory" role="radiogroup" aria-label="Memory size">
+                <button type="button" data-mem="512">512M</button>
+                <button type="button" data-mem="1024">1G</button>
+                <button type="button" data-mem="1536">1.5G</button>
+                <button type="button" data-mem="2048">2G</button>
+              </div>
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-info">
+                <label>vCPUs</label>
+                <span id="cpu-hint">Parallel worker CPUs</span>
+              </div>
+              <div class="segmented" id="seg-cpus" role="radiogroup" aria-label="CPU count">
+                <button type="button" data-cpus="1">1</button>
+                <button type="button" data-cpus="2">2</button>
+                <button type="button" data-cpus="4">4</button>
+              </div>
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-info">
+                <label for="chk-zram">Compressed Swap (zram)</label>
+                <span>Adds 50% RAM compressed swap (auto on 512M)</span>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="chk-zram" />
+                <span class="slider"></span>
+              </label>
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-info">
+                <label for="chk-net">Network (Wisp Proxy)</label>
+                <span>Enables dnf5, curl, git, and guest HTTPS</span>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="chk-net" />
+                <span class="slider"></span>
+              </label>
+            </div>
+
+            <div class="setting-field" id="wisp-field">
+              <label for="input-wisp">Wisp WebSocket URL</label>
+              <input id="input-wisp" type="url" spellcheck="false" autocomplete="off" />
+            </div>
+          </section>
+
+          <section class="settings-section">
+            <h3>Terminal</h3>
+
+            <div class="setting-row">
+              <div class="setting-info">
+                <label>Appearance</label>
+                <span>Applies immediately to chrome and terminal</span>
+              </div>
+              <div class="segmented" id="seg-theme" role="radiogroup" aria-label="Theme">
+                <button type="button" data-theme="dark">Dark</button>
+                <button type="button" data-theme="light">Light</button>
+              </div>
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-info">
+                <label>Font Size</label>
+                <span>Adjust terminal text density</span>
+              </div>
+              <div class="stepper">
+                <button type="button" id="btn-font-dec" aria-label="Decrease font size">−</button>
+                <span id="font-size-val">13.5px</span>
+                <button type="button" id="btn-font-inc" aria-label="Increase font size">+</button>
+              </div>
+            </div>
+
+            <div class="setting-actions-inline">
+              <button type="button" id="btn-download-log" class="btn-secondary">Download Transcript</button>
+              <button type="button" id="btn-clear-term" class="btn-secondary">Clear Screen</button>
+            </div>
+          </section>
+
+          <section class="settings-section">
+            <h3>Persistent Storage (/data)</h3>
+            <div class="storage-card">
+              <div class="meter-head">
+                <span id="storage-backend-label">OPFS Persistent Disk</span>
+                <span id="storage-usage-text">checking…</span>
+              </div>
+              <div class="meter-track"><div class="meter-fill" id="storage-usage-bar"></div></div>
+              <div class="storage-actions">
+                <button type="button" id="btn-sync-disk" class="btn-secondary">Sync Disk</button>
+                <button type="button" id="btn-open-reset" class="btn-danger-outline">Reset Disk…</button>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <div class="modal-footer">
+          <span class="restart-hint" id="restart-hint" hidden>Hardware/network change requires reboot</span>
+          <div class="modal-footer-btns">
+            <button type="button" id="btn-settings-done" class="btn-ghost">Close</button>
+            <button type="button" id="btn-settings-apply" class="btn-primary" hidden>Sync &amp; Reboot</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Confirm Reset Disk Modal -->
+    <div class="modal-backdrop" id="reset-modal" hidden role="alertdialog" aria-modal="true" aria-labelledby="reset-title">
+      <div class="modal-card modal-sm">
+        <div class="modal-header">
+          <h2 id="reset-title">Reset Persistent Disk?</h2>
+        </div>
+        <div class="modal-body">
+          <p class="confirm-text">
+            This permanently erases <code>/data</code> (your home directory, installed RPMs, and local changes) and boots a fresh Azure Linux 4.0 environment.
+          </p>
+        </div>
+        <div class="modal-footer">
+          <span></span>
+          <div class="modal-footer-btns">
+            <button type="button" id="btn-reset-cancel" class="btn-ghost">Cancel</button>
+            <button type="button" id="btn-reset-confirm" class="btn-danger">Erase &amp; Reboot</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
 
     <script type="module" src="/web/main.ts"></script>
   </body>
