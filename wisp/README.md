@@ -2,7 +2,7 @@
 
 A small, hardened [Wisp v1](https://github.com/MercuryWorkshop/wisp-protocol) WebSocket-to-TCP proxy for running guest networking (`dnf5`, `curl`, `git`, etc.) from a browser deployment of Azure Linux 4.0.
 
-It is self-contained (only `ws` as a dependency) and ready to run locally, in Docker, or on Fly.io / Railway / Render / any VPS.
+It is self-contained (only `ws` as a dependency) and ready to run locally, in Docker, or on any Linux VPS.
 
 ## Security Defaults
 
@@ -29,34 +29,29 @@ npm test
 
 Health check: `GET /healthz` returns `{"ok":true,"connections":0}`.
 
-## Deploy
+## Deploy on a VPS / Docker
 
 ### Docker
 
 ```bash
 docker build -t azl4-wisp ./wisp
-docker run --rm -p 6001:6001 \
+docker run -d --restart unless-stopped -p 127.0.0.1:6001:6001 \
   -e WISP_ALLOWED_ORIGINS="https://azl.yourdomain.com" \
   -e WISP_TRUST_PROXY=1 \
   azl4-wisp
 ```
 
-### Fly.io
+### Reverse Proxy & TLS (VPS + Cloudflare DNS)
 
-```bash
-cd wisp
-fly launch --no-deploy        # edit app name/region in fly.toml as needed
-fly secrets set WISP_ALLOWED_ORIGINS="https://azl.yourdomain.com"
-fly deploy --ha=false
+Put Caddy or nginx in front of `127.0.0.1:6001` to terminate TLS for `wisp.yourdomain.com` (for example, a 3-line Caddyfile):
+
+```caddyfile
+wisp.yourdomain.com {
+    reverse_proxy 127.0.0.1:6001
+}
 ```
 
-To use a custom subdomain on Cloudflare (e.g. `wisp.yourdomain.com`), run `fly certs add wisp.yourdomain.com` and add the `CNAME` record in Cloudflare as **DNS only (gray cloud)** so Fly terminates TLS directly without Cloudflare's ~100 s idle WebSocket timeout.
-
-### Railway
-
-1. Create a new service from this repo with **Root Directory** set to `wisp`.
-2. Set `WISP_ALLOWED_ORIGINS=https://azl.yourdomain.com` (and optionally `WISP_ALLOW_HOSTS`).
-3. Railway detects `Dockerfile` and `/healthz` automatically and exposes a `wss://<service>.up.railway.app/` URL.
+In Cloudflare DNS, point `wisp.yourdomain.com` at your VPS IP as **DNS only (gray cloud)** so Caddy/nginx handles WebSockets directly without Cloudflare's ~100 s idle WebSocket timeout.
 
 ## Environment Variables
 

@@ -54,14 +54,16 @@ Then open **Settings → Network → Wisp WebSocket URL** in the browser app, en
 
 ## 4. Deploying on Your Own Domain (Cloudflare + Wisp)
 
-### Step A — Deploy the Wisp Proxy (`wisp/`)
+### Step A — Deploy the Wisp Proxy
 
-Pick any container host (Fly.io, Railway, Render, Docker/VPS) — see [`wisp/README.md`](../wisp/README.md) for exact commands:
+You have two options:
 
-- Set `WISP_ALLOWED_ORIGINS=https://azl.yourdomain.com` so only your site can connect.
-- `WISP_ALLOW_HOSTS` defaults to `*` (any public website); if you ever want to tighten it to specific package repos only, set e.g. `WISP_ALLOW_HOSTS=packages.microsoft.com,*.microsoft.com,github.com,*.githubusercontent.com,pypi.org,files.pythonhosted.org,registry.npmjs.org`.
-- Leave `WISP_ALLOWED_PORTS=80,443`, `WISP_ALLOW_UDP=0`, and `WISP_ALLOW_PRIVATE=0` so the proxy cannot be abused for SMTP spam, UDP amplification, or SSRF.
-- Point a subdomain such as `wisp.yourdomain.com` at it (on Cloudflare DNS, **DNS only / gray cloud** avoids Cloudflare's ~100 s idle WebSocket timeout if your host provides its own TLS).
+- **Linux VPS / Docker (`wisp/`):** Run the standalone server in [`wisp/`](../wisp/) behind Caddy or nginx (see [`wisp/README.md`](../wisp/README.md)). Supports every destination (including Cloudflare-hosted sites like `registry.npmjs.org`) and has no Worker CPU limits.
+  - Set `WISP_ALLOWED_ORIGINS=https://azl.yourdomain.com` so only your site can connect.
+  - `WISP_ALLOW_HOSTS` defaults to `*` (any public website); narrow it to specific hosts if you want to restrict destinations.
+  - Leave `WISP_ALLOWED_PORTS=80,443`, `WISP_ALLOW_UDP=0`, and `WISP_ALLOW_PRIVATE=0` to block SMTP spam, UDP amplification, and SSRF.
+  - Point `wisp.yourdomain.com` at your VPS in Cloudflare DNS as **DNS only (gray cloud)** so your reverse proxy terminates TLS without Cloudflare's ~100 s idle WebSocket timeout.
+- **Cloudflare Worker (`cloudflare:sockets`):** For a lightweight, $0/month setup with no VPS, a small Cloudflare Worker using `cloudflare:sockets` handles `dnf5`, `curl`, `git`, `pip`, and `go` cleanly. Caveat: Cloudflare blocks `connect()` to Cloudflare-hosted IPs (such as `registry.npmjs.org`), and very large transfers on the Free plan can hit the per-invocation CPU limit.
 
 ### Step B — Build & Host the Frontend + EROFS Image on Cloudflare
 
