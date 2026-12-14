@@ -24,6 +24,7 @@ interface TabInternal {
   earlyChunks: Uint8Array[];
   pty: Pty | null;
   status: "opening" | "open" | "ended";
+  composing: boolean;
 }
 
 export interface TerminalManagerOptions {
@@ -49,11 +50,38 @@ export class TerminalManager {
   private consoleOutputSeen = false;
   private activeSearchQuery = "";
   private activeSearchCase = false;
+  private readonly touchPrimary = matchMedia("(pointer: coarse)").matches;
 
   constructor(opts: TerminalManagerOptions) {
     this.opts = opts;
     this.theme = opts.initialTheme;
     this.fontSize = opts.initialFontSize;
+  }
+
+  /**
+   * Write output to a tab's terminal. On desktop, wterm parks its hidden input
+   * textarea at the cursor on focus and only moves it again during IME input,
+   * so after `clear` drops the scrollback it stays far below the content,
+   * inflates scrollHeight, and wterm stops following new output. Keep it at the
+   * top while not composing; wterm repositions it when composition starts.
+   */
+  private writeTo(tab: TabInternal, data: Uint8Array): void {
+    if (!this.touchPrimary && !tab.composing) {
+      const input = tab.el.querySelector<HTMLTextAreaElement>(":scope > textarea");
+      if (input && input.style.top !== "0px") input.style.top = "0px";
+    }
+    tab.term.write(data);
+  }
+
+  private trackComposition(tab: TabInternal): void {
+    const input = tab.el.querySelector<HTMLTextAreaElement>(":scope > textarea");
+    if (!input) return;
+    input.addEventListener("compositionstart", () => {
+      tab.composing = true;
+    });
+    input.addEventListener("compositionend", () => {
+      tab.composing = false;
+    });
   }
 
   getActiveTab(): TabInfo | undefined {
@@ -83,8 +111,9 @@ export class TerminalManager {
     await tab.term.init();
     tab.ready = true;
     tab.status = "open";
+    this.trackComposition(tab);
     for (const chunk of tab.earlyChunks) {
-      tab.term.write(chunk);
+      this.writeTo(tab, chunk);
     }
     tab.earlyChunks.length = 0;
     tab.term.focus();
@@ -99,7 +128,7 @@ export class TerminalManager {
     const consoleTab = this.tabs.find((t) => t.isConsole);
     if (!consoleTab) return;
     if (consoleTab.ready) {
-      consoleTab.term.write(bytes);
+      this.writeTo(consoleTab, bytes);
     } else {
       consoleTab.earlyChunks.push(bytes.slice());
     }
@@ -129,6 +158,7 @@ export class TerminalManager {
     try {
       await tab.term.init();
       tab.ready = true;
+      this.trackComposition(tab);
       this.applyAppearanceToElement(tab.el);
       tab.term.fit();
 
@@ -156,7 +186,7 @@ export class TerminalManager {
             const { value, done } = await reader.read();
             if (done) break;
             if (value && value.length > 0 && this.tabs.includes(tab)) {
-              tab.term.write(value);
+              this.writeTo(tab, value);
             }
           }
         } catch {
@@ -377,6 +407,7 @@ export class TerminalManager {
       earlyChunks: [],
       pty: null,
       status: isConsole ? "open" : "opening",
+      composing: false,
     };
 
     const term = new WTerm(el, {
