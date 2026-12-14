@@ -2,7 +2,7 @@
 
 An experiment that boots the stock Azure Linux 4.0 `aarch64` container image inside a browser tab, with nothing recompiled.
 
-It runs on [unkernel](https://github.com/pithings/unkernel), a Linux kernel built for WebAssembly that also emulates aarch64 programs. Everything above the kernel is the unmodified userland from `mcr.microsoft.com/azurelinux/core:4`, including glibc, `dnf5`, `rpm`, and OpenSSL with SymCrypt.
+It runs on [unkernel](https://github.com/pithings/unkernel), a Linux kernel built for WebAssembly that also emulates aarch64 programs. Above the kernel is the Azure Linux 4.0 userland built from `mcr.microsoft.com/azurelinux/core:4` and official Azure Linux RPMs, including glibc, `dnf5`, `rpm`, and OpenSSL with SymCrypt.
 
 ![Azure Linux 4.0 running in a browser tab: os-release, the SymCrypt OpenSSL provider, and a live dnf install of jq](.github/screenshot.png)
 

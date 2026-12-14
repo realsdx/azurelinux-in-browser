@@ -6,7 +6,7 @@ This guide explains how the browser workbench works under the hood, how guest ne
 
 ## 1. How the Browser App Works
 
-- **Kernel & userland:** The page loads [`unkernel`](https://github.com/pithings/unkernel)'s Linux-in-WebAssembly kernel in a Web Worker (with 2-CPU SMP via `SharedArrayBuffer`) and boots unmodified Azure Linux 4.0 `aarch64` packages from `dist/azurelinux.erofs`.
+- **Kernel & userland:** The page loads [`unkernel`](https://github.com/pithings/unkernel)'s Linux-in-WebAssembly kernel in a Web Worker (with 2-CPU SMP via `SharedArrayBuffer`) and boots Azure Linux 4.0 `aarch64` packages from `dist/azurelinux.erofs`.
 - **Lazy streaming:** The 74 MiB root image isn't downloaded up front. It is read on demand via HTTP `Range` requests — roughly 6 MiB is prefetched to reach the shell prompt, and `dnf5`/`rpm`/`openssl` files warm in the background.
 - **Persistent `/data` disk:** Everything you write (your home directory, installed RPMs, config files) goes onto a 4 GiB ext4 overlay stored locally in your browser via OPFS (or IndexedDB if OPFS isn't available).
 - **Differences from stock `mcr.microsoft.com/azurelinux/core:4`:** See [`docs/image-changes.md`](image-changes.md).

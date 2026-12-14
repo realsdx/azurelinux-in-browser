@@ -42,6 +42,7 @@ import { MAX_TABS, TerminalManager, type TabInfo } from "./terminals.ts";
 import "./style.css";
 
 const DATA_DISK_NAME = "azl4-kwdata";
+const REBOOT_FLAG = "azl4.rebooting";
 const DISTRO_BASE_URL = (import.meta.env.VITE_DISTRO_BASE_URL?.trim() || "/distros").replace(/\/$/, "");
 const DISTRO_INDEX_URL = `${DISTRO_BASE_URL}/distros.json`;
 const DEFAULT_DISTRO_URL = `${DISTRO_BASE_URL}/azurelinux.erofs`;
@@ -66,6 +67,10 @@ const bootProgressEl = $<HTMLDivElement>("boot-progress");
 const bootProgressBarEl = $<HTMLDivElement>("boot-progress-bar");
 const bootPillEl = $<HTMLDivElement>("boot-pill");
 const bootPillText = $<HTMLSpanElement>("boot-pill-text");
+const welcomeOverlayEl = $<HTMLDivElement>("welcome-overlay");
+const welcomeNetNoteEl = $<HTMLParagraphElement>("welcome-net-note");
+const btnWelcomeSettings = $<HTMLButtonElement>("btn-welcome-settings");
+const btnWelcomeStart = $<HTMLButtonElement>("btn-welcome-start");
 const findBarEl = $<HTMLDivElement>("find-bar");
 const findInput = $<HTMLInputElement>("find-input");
 const findCountEl = $<HTMLSpanElement>("find-count");
@@ -103,6 +108,7 @@ const btnNetChip = $<HTMLButtonElement>("btn-net-chip");
 const netDotEl = $<HTMLSpanElement>("net-dot");
 const netStatusEl = $<HTMLSpanElement>("net-status");
 const btnTheme = $<HTMLButtonElement>("btn-theme");
+const btnAbout = $<HTMLButtonElement>("btn-about");
 const iconThemeSun = document.getElementById("icon-theme-sun")!;
 const iconThemeMoon = document.getElementById("icon-theme-moon")!;
 
@@ -157,9 +163,10 @@ const toastStackEl = $<HTMLDivElement>("toast-stack");
 // ── State ─────────────────────────────────────────────────────────────
 
 const prefs: UserPrefs = loadPrefs();
-const bootCfg: EffectiveBootConfig = resolveBootConfig(prefs);
+let bootCfg: EffectiveBootConfig = resolveBootConfig(prefs);
 
 let vm: KernelHandle | null = null;
+let vmStarted = false;
 let vmReady = false;
 let statsTimer: number | null = null;
 let currentStorageBackend: "opfs" | "idb" | "unavailable" = "opfs";
@@ -275,9 +282,61 @@ function renderTabs(tabs: TabInfo[], activeId: number): void {
 
 // ── Boot Status & State Overlay ───────────────────────────────────────
 
-function setVmStatus(state: "booting" | "ready" | "error", summary: string): void {
+function setVmStatus(state: "idle" | "booting" | "ready" | "error", summary: string): void {
   statusDot.className = `dot ${state}`;
   statusSummaryEl.textContent = summary;
+}
+
+function updateNetChip(): void {
+  netDotEl.classList.toggle("off", !bootCfg.netEnabled);
+  if (!bootCfg.netEnabled) {
+    netStatusEl.textContent = "Offline";
+  } else if (bootCfg.wispUrl !== defaultWispUrl()) {
+    let label = "custom";
+    try {
+      label = new URL(bootCfg.wispUrl).host;
+    } catch {}
+    netStatusEl.textContent = `Wisp (${label})`;
+  } else {
+    netStatusEl.textContent = "Wisp";
+  }
+  btnNetChip.title = bootCfg.netEnabled ? `Wisp proxy: ${bootCfg.wispUrl}` : "Network disabled (click to configure)";
+}
+
+function updateWelcomeNote(): void {
+  const isLocalHost = location.hostname === "localhost" || location.hostname === "127.0.0.1";
+  if (isLocalHost) {
+    welcomeNetNoteEl.innerHTML =
+      "Internet access (<code>dnf install</code>, <code>curl</code>, <code>git</code>) runs through your local dev Wisp proxy (<code>/wisp/</code>). Public Cloudflare deployments use a shared Worker proxy with free-tier limits — you can change the Wisp URL anytime in <strong>Settings</strong>.";
+  } else {
+    welcomeNetNoteEl.innerHTML =
+      "Internet access (<code>dnf install</code>, <code>curl</code>, <code>git</code>) runs through a shared public Wisp proxy on Cloudflare Workers. It's free to try, though Cloudflare-hosted sites (like <code>npm</code>) aren't reachable and heavy downloads may hit free-tier limits — you can switch to your own Wisp server anytime in <strong>Settings</strong>.";
+  }
+}
+
+function openWelcomeOverlay(): void {
+  closeTelemetryPopover();
+  updateWelcomeNote();
+  btnWelcomeStart.textContent = vmStarted ? "Back to Terminal" : "Launch Azure Linux";
+  welcomeOverlayEl.hidden = false;
+  btnWelcomeStart.focus();
+}
+
+function closeWelcomeOverlay(): void {
+  welcomeOverlayEl.hidden = true;
+  if (vmStarted) terminals.focusActive();
+}
+
+function startBoot(): void {
+  if (vmStarted) return;
+  vmStarted = true;
+  bootCfg = resolveBootConfig(prefs);
+  welcomeOverlayEl.hidden = true;
+  bootProgressBarEl.style.width = "10%";
+  bootProgressEl.classList.remove("done");
+  bootPillText.textContent = "Starting Azure Linux 4.0…";
+  bootPillEl.classList.remove("hidden");
+  void boot();
 }
 
 function handleBootProgress(p: BootProgress): void {
@@ -653,7 +712,13 @@ function syncSettingsUi(): void {
 
   urlOverrideNoteEl.hidden = !bootCfg.hasUrlOverrides;
 
-  const needsReboot = bootConfigDiffers(bootCfg, prefs);
+  if (!vmStarted) {
+    bootCfg = resolveBootConfig(prefs);
+    updateNetChip();
+    setVmStatus("idle", `Ready · ${bootCfg.memoryMiB} MiB · ${bootCfg.cpus} vCPU`);
+  }
+
+  const needsReboot = vmStarted && bootConfigDiffers(bootCfg, prefs);
   restartHintEl.hidden = !needsReboot;
   btnSettingsApply.hidden = !needsReboot;
 }
@@ -673,7 +738,11 @@ function openSettingsModal(): void {
 
 function closeSettingsModal(): void {
   settingsModal.hidden = true;
-  terminals.focusActive();
+  if (!vmStarted) {
+    openWelcomeOverlay();
+  } else {
+    terminals.focusActive();
+  }
 }
 
 // ── VM Lifecycle ──────────────────────────────────────────────────────
@@ -697,6 +766,9 @@ async function stopVm(syncFirst = false): Promise<void> {
 
 async function safeReboot(clearUrlParams = false): Promise<void> {
   btnReboot.disabled = true;
+  try {
+    sessionStorage.setItem(REBOOT_FLAG, "1");
+  } catch {}
   showToast("Syncing disk & rebooting…", "info", 2000);
   await stopVm(true);
   if (clearUrlParams && location.search) {
@@ -731,20 +803,7 @@ async function boot(): Promise<void> {
   const t0 = performance.now();
   hideStateOverlay();
   setVmStatus("booting", "Starting Azure Linux 4.0…");
-
-  netDotEl.classList.toggle("off", !bootCfg.netEnabled);
-  if (!bootCfg.netEnabled) {
-    netStatusEl.textContent = "Offline";
-  } else if (bootCfg.wispUrl !== defaultWispUrl()) {
-    let label = "custom";
-    try {
-      label = new URL(bootCfg.wispUrl).host;
-    } catch {}
-    netStatusEl.textContent = `Wisp (${label})`;
-  } else {
-    netStatusEl.textContent = "Wisp";
-  }
-  btnNetChip.title = bootCfg.netEnabled ? `Wisp proxy: ${bootCfg.wispUrl}` : "Network disabled (click to configure)";
+  updateNetChip();
 
   const supportPromise = checkSupport();
   const termInitPromise = terminals.initConsole();
@@ -855,6 +914,9 @@ async function boot(): Promise<void> {
 
     if (exited.kind === "halt" && exited.code === 2) {
       // Guest ran `reboot`
+      try {
+        sessionStorage.setItem(REBOOT_FLAG, "1");
+      } catch {}
       location.reload();
       return;
     }
@@ -911,6 +973,10 @@ btnFiles.addEventListener("click", () => {
 btnSettings.addEventListener("click", openSettingsModal);
 
 btnReboot.addEventListener("click", () => {
+  if (!vmStarted) {
+    startBoot();
+    return;
+  }
   void safeReboot(false);
 });
 
@@ -1154,10 +1220,38 @@ resetModal.addEventListener("click", (e) => {
 btnResetConfirm.addEventListener("click", async () => {
   btnResetConfirm.disabled = true;
   btnResetConfirm.textContent = "Erasing…";
+  try {
+    sessionStorage.setItem(REBOOT_FLAG, "1");
+  } catch {}
   await stopVm(false);
   await resetDataDisk({ name: DATA_DISK_NAME, backend: "opfs" }).catch(() => {});
   await resetDataDisk({ name: DATA_DISK_NAME, backend: "idb" }).catch(() => {});
   location.reload();
+});
+
+// Welcome / onboarding overlay events
+btnWelcomeStart.addEventListener("click", () => {
+  if (!vmStarted) {
+    startBoot();
+  } else {
+    closeWelcomeOverlay();
+  }
+});
+
+btnWelcomeSettings.addEventListener("click", () => {
+  welcomeOverlayEl.hidden = true;
+  openSettingsModal();
+});
+
+welcomeOverlayEl.addEventListener("click", (e) => {
+  if (e.target === welcomeOverlayEl && vmStarted) {
+    closeWelcomeOverlay();
+  }
+});
+
+btnAbout.addEventListener("click", () => {
+  if (welcomeOverlayEl.hidden) openWelcomeOverlay();
+  else if (vmStarted) closeWelcomeOverlay();
 });
 
 // Touch key bar (mobile / coarse pointer)
@@ -1228,6 +1322,9 @@ window.addEventListener(
         settingsModal.hidden = false;
       } else if (!settingsModal.hidden) {
         closeSettingsModal();
+        if (!vmStarted) openWelcomeOverlay();
+      } else if (!welcomeOverlayEl.hidden && vmStarted) {
+        closeWelcomeOverlay();
       } else if (!telemetryPopover.hidden) {
         closeTelemetryPopover();
         terminals.focusActive();
@@ -1239,8 +1336,25 @@ window.addEventListener(
   true,
 );
 
-// Initialize UI & boot
+// Initialize UI & either show welcome onboarding or auto-boot
 setHidden(iconThemeSun, prefs.theme !== "dark");
 setHidden(iconThemeMoon, prefs.theme === "dark");
+diskStatusEl.textContent = bootCfg.useWorker ? "OPFS /data" : "IDB /data";
+updateNetChip();
 syncSettingsUi();
-void boot();
+
+let wasReboot = false;
+try {
+  wasReboot = sessionStorage.getItem(REBOOT_FLAG) === "1";
+  sessionStorage.removeItem(REBOOT_FLAG);
+} catch {}
+
+const autoStartParam = new URLSearchParams(location.search).get("autostart");
+const shouldSkipWelcome = wasReboot || autoStartParam === "1";
+
+if (shouldSkipWelcome) {
+  startBoot();
+} else {
+  setVmStatus("idle", `Ready · ${bootCfg.memoryMiB} MiB · ${bootCfg.cpus} vCPU`);
+  openWelcomeOverlay();
+}

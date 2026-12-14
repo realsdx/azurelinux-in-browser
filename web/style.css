@@ -140,6 +140,11 @@ input {
   animation: pulse-dot 1.4s ease-in-out infinite;
 }
 
+.dot.idle {
+  background: var(--muted);
+  box-shadow: none;
+}
+
 .dot.ready {
   background: var(--ok);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 20%, transparent);
@@ -516,9 +521,10 @@ button:disabled {
   border-color: var(--accent-border);
 }
 
-/* ── Drag-and-Drop & Halt Overlays ──────────────────────────────────── */
+/* ── Drag-and-Drop, Welcome & Halt Overlays ─────────────────────────── */
 
 .drop-overlay,
+.welcome-overlay,
 .state-overlay {
   position: absolute;
   inset: 0;
@@ -527,12 +533,168 @@ button:disabled {
   place-items: center;
   padding: 20px;
   background: var(--backdrop);
-  backdrop-filter: blur(4px);
+  backdrop-filter: blur(5px);
+  overflow-y: auto;
 }
 
 .drop-overlay[hidden],
+.welcome-overlay[hidden],
 .state-overlay[hidden] {
   display: none;
+}
+
+.welcome-card {
+  width: 100%;
+  max-width: 540px;
+  padding: 20px 24px 18px;
+  border-radius: 14px;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-lg);
+}
+
+.welcome-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  color: var(--accent);
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 500;
+  margin-bottom: 10px;
+}
+
+.welcome-badge-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+.welcome-card h2 {
+  margin: 0 0 6px;
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--text);
+}
+
+.welcome-lead {
+  margin: 0 0 14px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.welcome-lead strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.welcome-list {
+  list-style: none;
+  margin: 0 0 16px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.welcome-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+
+.welcome-icon {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.welcome-icon svg {
+  width: 14px;
+  height: 14px;
+}
+
+.welcome-list li > div > strong {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+  margin-bottom: 2px;
+}
+
+.welcome-list p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.48;
+  color: var(--text-secondary);
+}
+
+.welcome-list p strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.welcome-list code {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--surface-elevated);
+  color: var(--text);
+}
+
+.welcome-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-top: 4px;
+}
+
+.welcome-credit {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.welcome-link {
+  color: var(--accent);
+  text-decoration: none;
+  font-weight: 500;
+}
+
+.welcome-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.welcome-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.welcome-actions .btn-primary {
+  padding: 7px 16px;
 }
 
 .drop-card {
