@@ -13,6 +13,8 @@ export interface ToolSpec {
   packages?: string[];
   /** Shell snippet run as root right after dnf5 install succeeds. */
   postInstall?: string;
+  /** Short log description for postInstall (avoids dumping multiline scripts into View log). */
+  postInstallLabel?: string;
   /** Helpful tip shown in a toast after installing this tool. */
   postNote?: string;
   /** Recommended minimum RAM in MiB for smooth use. */
@@ -45,6 +47,23 @@ export class ToolInstallCancelledError extends Error {
     this.name = "ToolInstallCancelledError";
   }
 }
+
+const MOCK_POST_INSTALL_SH = `set -e
+usermod -aG mock user
+if [ ! -e /etc/localtime ] && [ ! -L /etc/localtime ] && [ -f /usr/share/zoneinfo/UTC ]; then
+  ln -sf /usr/share/zoneinfo/UTC /etc/localtime
+fi
+mkdir -p /home/user/.config
+if [ ! -f /home/user/.config/mock.cfg ]; then
+  cat > /home/user/.config/mock.cfg <<'EOF'
+# User-level mock tuning for Azure Linux 4.0 on unkernel (leaves stock /etc/mock/* untouched).
+# Host already runs stock Azure Linux 4.0 dnf5 + rpm 6, so skipping the duplicate bootstrap
+# chroot and root_cache compression saves significant emulated CPU and download time.
+config_opts['use_bootstrap'] = False
+config_opts['plugin_conf']['root_cache_opts']['compress_program'] = ""
+EOF
+  chown 1000:1000 /home/user/.config /home/user/.config/mock.cfg
+fi`;
 
 export const TOOL_CATALOG: readonly ToolSpec[] = [
   {
@@ -88,12 +107,13 @@ export const TOOL_CATALOG: readonly ToolSpec[] = [
     sizeLabel: "~63 MiB",
     timeLabel: "~60 s",
     kind: "rpm",
-    packages: ["git", "mock", "mock-rpmautospec", "dnf-utils", "rpm-build"],
-    postInstall: "usermod -aG mock user",
-    postNote: "Open a new shell tab (or run 'newgrp mock') to use mock without sudo.",
+    packages: ["git", "mock", "mock-rpmautospec", "dnf-utils", "dnf5-plugins", "rpm-build"],
+    postInstall: MOCK_POST_INSTALL_SH,
+    postInstallLabel: "adding user to mock group & configuring ~/.config/mock.cfg",
+    postNote: "Configured ~/.config/mock.cfg for faster builds. Open a new tab (or run 'newgrp mock') to use mock without sudo.",
     recommendedMemMiB: 2048,
     needsGuestNet: true,
-    manualCommand: "sudo dnf install -y git mock mock-rpmautospec dnf-utils rpm-build && sudo usermod -aG mock user",
+    manualCommand: "sudo dnf install -y git mock mock-rpmautospec dnf-utils dnf5-plugins rpm-build && sudo usermod -aG mock user",
   },
   {
     id: "git",
@@ -239,7 +259,7 @@ const CHECK_INSTALLED_SH = `
 { [ -x /usr/local/bin/azldev ] || command -v azldev >/dev/null 2>&1; } && echo azldev
 rpm -q azure-cli >/dev/null 2>&1 && echo azcli
 rpm -q powershell >/dev/null 2>&1 && echo pwsh
-rpm -q git mock mock-rpmautospec rpm-build >/dev/null 2>&1 && echo mock
+rpm -q git mock mock-rpmautospec dnf5-plugins rpm-build >/dev/null 2>&1 && echo mock
 rpm -q git >/dev/null 2>&1 && echo git
 rpm -q python3 python3-pip >/dev/null 2>&1 && echo python
 rpm -q golang >/dev/null 2>&1 && echo go
@@ -444,7 +464,7 @@ export async function installRpmTool(
   }
 
   if (tool.postInstall) {
-    opts.onLog(`==> Running post-install: ${tool.postInstall}\n`);
+    opts.onLog(`==> Running post-install: ${tool.postInstallLabel ?? tool.postInstall}\n`);
     const post = await vm.exec("/bin/sh", ["-c", tool.postInstall], { timeout: 15_000, user: "root" });
     if (post.stdout) opts.onLog(post.stdout);
     if (post.stderr) opts.onLog(post.stderr);

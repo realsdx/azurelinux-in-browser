@@ -431,7 +431,7 @@ function renderWelcomeTools(): void {
   if (active.length === 0) {
     welcomeToolsSubEl.textContent = !netOn
       ? "Network off — RPM tools disabled (azldev still available)"
-      : "azldev, Azure CLI, PowerShell & more · 2 GiB RAM recommended";
+      : "azldev, Azure CLI, PowerShell & more · 4 vCPU, 2 GiB RAM recommended";
     welcomeToolsSummaryEl.hidden = true;
   } else {
     const specs = active.map(getToolSpec);
@@ -440,8 +440,8 @@ function renderWelcomeTools(): void {
       specs.length === 1
         ? `${specs[0].name} (${specs[0].sizeLabel}, ${specs[0].timeLabel})`
         : specs.map((s) => s.name).join(" + ");
-    const rec2G = specs.some((s) => s.recommendedMemMiB >= 2048) && bootCfg.memoryMiB < 2048;
-    welcomeToolsSummaryEl.textContent = `Installs after launch: ${label}${rec2G ? " · 2 GiB RAM recommended" : ""}.`;
+    const rec2G = specs.some((s) => s.recommendedMemMiB >= 2048) && (bootCfg.memoryMiB < 2048 || bootCfg.cpus < 4);
+    welcomeToolsSummaryEl.textContent = `Installs after launch: ${label}${rec2G ? " · 4 vCPU, 2 GiB RAM recommended" : ""}.`;
     welcomeToolsSummaryEl.hidden = false;
   }
 }
@@ -458,7 +458,7 @@ function renderSettingsTools(): void {
     const title = document.createElement("strong");
     title.textContent = tool.name;
     const sub = document.createElement("span");
-    const ramHint = tool.recommendedMemMiB >= 2048 ? " · 2 GiB RAM recommended" : "";
+    const ramHint = tool.recommendedMemMiB >= 2048 ? " · 4 vCPU, 2 GiB RAM recommended" : "";
     sub.textContent = `${tool.shortDesc} · ${tool.sizeLabel} (${tool.timeLabel})${ramHint}`;
     info.append(title, sub);
     row.appendChild(info);
