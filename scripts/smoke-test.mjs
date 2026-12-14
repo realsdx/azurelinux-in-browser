@@ -74,6 +74,11 @@ try {
   const awkOut = await runCheck("gawk / awk available", "sh", ["-c", `printf 'azure linux 4\n' | awk '{print $1, $3}'`]);
   assert(awkOut.stdout.trim() === "azure 4", `unexpected awk output: ${awkOut.stdout}`);
 
+  await runCheck("/usr/sbin base symlinks (iconvconfig, ldconfig, chroot, alternatives)", "sh", [
+    "-c",
+    "for f in iconvconfig ldconfig chroot alternatives; do [ -x /usr/sbin/$f ] || exit 1; done",
+  ]);
+
   const ossl = await runCheck(
     "OpenSSL + SymCrypt provider + crypto",
     "bash",

@@ -345,8 +345,11 @@ async function bakePackagesInVm(tools, layerPath, stageDir) {
       "touch /tmp/kw-stamp",
       "echo '==> Running dnf5 install...'",
       `dnf5 install -y --setopt=install_weak_deps=False --setopt=optional_metadata_types= --setopt=keepcache=False ${pkgs}`,
-      "echo '==> Refreshing /etc/ld.so.cache & verifying libsolv cache...'",
+      "echo '==> Refreshing /etc/ld.so.cache & syncing /usr/sbin base symlinks...'",
       "ldconfig",
+      // Fill in /usr/sbin -> ../bin symlinks for pre-installed core:4 binaries using
+      // Azure Linux filesystem RPM's own unmerged-sbin-symlinks list.
+      `rpm -q --filetriggers filesystem | sed -n 's/^[[:space:]]*\\["\\([^"]*\\)"\\] = true,.*/\\1/p' | while read -r n; do if [ -e "/usr/bin/$n" ] && [ ! -e "/usr/sbin/$n" ] && [ ! -L "/usr/sbin/$n" ]; then ln -s "../bin/$n" "/usr/sbin/$n"; fi; done`,
       "dnf5 info bash --cacheonly >/dev/null",
       "rpm -q sudo iproute procps-ng",
       "echo '==> Capturing overlay upper layer diff...'",
