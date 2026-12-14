@@ -25,6 +25,7 @@ interface TabInternal {
   pty: Pty | null;
   status: "opening" | "open" | "ended";
   composing: boolean;
+  inputEl: HTMLTextAreaElement | null;
 }
 
 export interface TerminalManagerOptions {
@@ -67,14 +68,19 @@ export class TerminalManager {
    */
   private writeTo(tab: TabInternal, data: Uint8Array): void {
     if (!this.touchPrimary && !tab.composing) {
-      const input = tab.el.querySelector<HTMLTextAreaElement>(":scope > textarea");
-      if (input && input.style.top !== "0px") input.style.top = "0px";
+      if (!tab.inputEl || !tab.inputEl.isConnected) {
+        tab.inputEl = tab.el.querySelector<HTMLTextAreaElement>(":scope > textarea");
+      }
+      if (tab.inputEl && tab.inputEl.style.top !== "0px") {
+        tab.inputEl.style.top = "0px";
+      }
     }
     tab.term.write(data);
   }
 
   private trackComposition(tab: TabInternal): void {
     const input = tab.el.querySelector<HTMLTextAreaElement>(":scope > textarea");
+    tab.inputEl = input;
     if (!input) return;
     input.addEventListener("compositionstart", () => {
       tab.composing = true;
@@ -408,6 +414,7 @@ export class TerminalManager {
       pty: null,
       status: isConsole ? "open" : "opening",
       composing: false,
+      inputEl: null,
     };
 
     const term = new WTerm(el, {

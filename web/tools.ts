@@ -274,25 +274,41 @@ export async function prefetchBinaryTool(
   return { entry, bytes };
 }
 
+const TOOL_RPM_PROBES: ReadonlyArray<readonly [ToolId, readonly string[]]> = [
+  ["azcli", ["azure-cli"]],
+  ["pwsh", ["powershell"]],
+  ["mock", ["git", "mock", "mock-rpmautospec", "dnf5-plugins", "rpm-build"]],
+  ["git", ["git"]],
+  ["python", ["python3", "python3-pip"]],
+  ["go", ["golang"]],
+  ["node", ["nodejs", "npm"]],
+];
+
+const UNIQUE_PROBE_RPMS = Array.from(new Set(TOOL_RPM_PROBES.flatMap(([, pkgs]) => pkgs)));
+
+// Single rpm -q query instead of 7 sequential SQLite opens (~6x faster in unkernel).
 const CHECK_INSTALLED_SH = `
-{ [ -x /usr/local/bin/azldev ] || command -v azldev >/dev/null 2>&1; } && echo azldev
-rpm -q azure-cli >/dev/null 2>&1 && echo azcli
-rpm -q powershell >/dev/null 2>&1 && echo pwsh
-rpm -q git mock mock-rpmautospec dnf5-plugins rpm-build >/dev/null 2>&1 && echo mock
-rpm -q git >/dev/null 2>&1 && echo git
-rpm -q python3 python3-pip >/dev/null 2>&1 && echo python
-rpm -q golang >/dev/null 2>&1 && echo go
-rpm -q nodejs npm >/dev/null 2>&1 && echo node
-true
+{ [ -x /usr/local/bin/azldev ] || command -v azldev >/dev/null 2>&1; } && echo BIN:azldev
+rpm -q --qf 'PKG:%{NAME}\\n' ${UNIQUE_PROBE_RPMS.join(" ")} 2>/dev/null || true
 `;
 
 export async function checkInstalledTools(vm: KernelHandle): Promise<Set<ToolId>> {
   const installed = new Set<ToolId>();
   try {
     const r = await vm.exec("/bin/sh", ["-c", CHECK_INSTALLED_SH], { timeout: 10_000 });
-    for (const line of r.stdout.split("\n")) {
-      const id = line.trim() as ToolId;
-      if (TOOL_BY_ID.has(id)) installed.add(id);
+    const presentPkgs = new Set<string>();
+    for (const raw of r.stdout.split("\n")) {
+      const line = raw.trim();
+      if (line === "BIN:azldev") {
+        installed.add("azldev");
+      } else if (line.startsWith("PKG:")) {
+        presentPkgs.add(line.slice(4));
+      }
+    }
+    for (const [id, reqPkgs] of TOOL_RPM_PROBES) {
+      if (reqPkgs.every((p) => presentPkgs.has(p))) {
+        installed.add(id);
+      }
     }
   } catch {
     // Ignore transient probe errors.

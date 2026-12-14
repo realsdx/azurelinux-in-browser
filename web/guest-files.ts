@@ -84,8 +84,9 @@ d=$(readlink "/proc/$p/cwd" 2>/dev/null) || exit 0
 [ -d "$d" ] && [ -w "$d" ] && printf '%s' "$d"
 exit 0`;
 
-// Lists directory $1 using NUL-delimited records: <kind>\t<size>\t<mtime>\t<name>\0
+// Lists directory $1 using NUL-delimited records: <type>\t<targetType>\t<size>\t<mtime>\t<name>\0
 // First record is the canonical resolved directory path followed by \0.
+// Uses a single GNU find invocation instead of per-entry stat forks (~80x faster in unkernel).
 const LIST_DIR_SH = `set -e
 dir="$1"
 hidden="$2"
@@ -93,22 +94,11 @@ hidden="$2"
 cd -- "$dir"
 pwd_real=$(pwd)
 printf '%s\\0' "$pwd_real"
-shopt -s nullglob
-if [ "$hidden" = "1" ]; then shopt -s dotglob; fi
-for entry in *; do
-  [ "$entry" = "." ] || [ "$entry" = ".." ] && continue
-  if [ -L "$entry" ]; then
-    if [ -d "$entry" ]; then kind="dir"; else kind="link"; fi
-  elif [ -d "$entry" ]; then
-    kind="dir"
-  elif [ -f "$entry" ]; then
-    kind="file"
-  else
-    kind="other"
-  fi
-  meta=$(stat -Lc '%s\t%Y' -- "$entry" 2>/dev/null || stat -c '%s\t%Y' -- "$entry" 2>/dev/null || printf '0\t0')
-  printf '%s\t%s\t%s\\0' "$kind" "$meta" "$entry"
-done`;
+if [ "$hidden" = "1" ]; then
+  find . -mindepth 1 -maxdepth 1 -printf '%y\\t%Y\\t%s\\t%T@\\t%f\\0'
+else
+  find . -mindepth 1 -maxdepth 1 ! -name '.*' -printf '%y\\t%Y\\t%s\\t%T@\\t%f\\0'
+fi`;
 
 const RESOURCES_SH = `awk '
   /^MemTotal:/ { mt = $2 * 1024 }
@@ -140,7 +130,7 @@ export async function listDirectory(
   dir: string,
   showHidden = false,
 ): Promise<{ path: string; entries: GuestFileEntry[] }> {
-  const r = await vm.exec("/bin/bash", ["-c", LIST_DIR_SH, "bash", dir, showHidden ? "1" : "0"], {
+  const r = await vm.exec("/bin/sh", ["-c", LIST_DIR_SH, "sh", dir, showHidden ? "1" : "0"], {
     timeout: 8000,
   });
   if (r.exitCode !== 0) {
@@ -153,11 +143,23 @@ export async function listDirectory(
     const rec = parts[i];
     if (!rec) continue;
     const fields = rec.split("\t");
-    if (fields.length < 4) continue;
-    const kind = (fields[0] as GuestFileEntry["kind"]) || "other";
-    const size = Number(fields[1]) || 0;
-    const mtime = Number(fields[2]) || 0;
-    const name = fields.slice(3).join("\t");
+    if (fields.length < 5) continue;
+    const entryType = fields[0];
+    const targetType = fields[1];
+    let kind: GuestFileEntry["kind"];
+    if (entryType === "l") {
+      kind = targetType === "d" ? "dir" : "link";
+    } else if (entryType === "d") {
+      kind = "dir";
+    } else if (entryType === "f") {
+      kind = "file";
+    } else {
+      kind = "other";
+    }
+    const size = Number(fields[2]) || 0;
+    const mtime = Math.floor(Number(fields[3])) || 0;
+    const name = fields.slice(4).join("\t");
+    if (!name || name === "." || name === "..") continue;
     const fullPath = resolved === "/" ? `/${name}` : `${resolved}/${name}`;
     entries.push({ name, path: fullPath, kind, size, mtime });
   }

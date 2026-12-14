@@ -765,12 +765,15 @@ function handleBootProgress(p: BootProgress): void {
       bootPillText.textContent = "Starting worker runtime…";
       break;
     case "download": {
-      const pct = p.total > 0 ? Math.min(1, p.loaded / p.total) : 0.4;
+      const pct =
+        p.total > 0 ? Math.min(1, p.loaded / p.total) : Math.min(0.95, p.loaded / (13.4 * 1048576));
       bootProgressBarEl.style.width = `${Math.round(18 + pct * 38)}%`;
       bootPillText.textContent =
         p.total > 0
           ? `Loading kernel (${formatBytes(p.loaded)} / ${formatBytes(p.total)})…`
-          : "Loading kernel…";
+          : p.loaded > 0
+            ? `Loading kernel (${formatBytes(p.loaded)})…`
+            : "Loading kernel…";
       break;
     }
     case "compile":
@@ -831,7 +834,7 @@ function closeTelemetryPopover(): void {
 }
 
 function updateHostTelemetry(): void {
-  if (!vm) return;
+  if (!vm || document.hidden) return;
   try {
     const s = vm.stats();
     const uptime = formatUptime(s.uptimeMs);
@@ -1280,24 +1283,8 @@ async function boot(): Promise<void> {
   setVmStatus("booting", "Starting Azure Linux 4.0…");
   updateNetChip();
 
-  const supportPromise = checkSupport();
   const termInitPromise = terminals.initConsole();
-  const opfsPromise = bootCfg.useWorker ? opfsAvailable() : Promise.resolve(false);
-  const distroPromise = resolveDistroUrl(bootCfg.init);
-
-  // Prefetch selected CDN binary tools (e.g. azldev) in parallel with VM boot so install is nearly instant.
-  const toolsOnBoot = getEffectiveToolsToInstall();
-  toolPrefetchPromises = new Map();
-  for (const id of toolsOnBoot) {
-    const spec = getToolSpec(id);
-    if (spec.kind === "binary") {
-      const p = prefetchBinaryTool(DISTRO_BASE_URL, id);
-      p.catch(() => {});
-      toolPrefetchPromises.set(id, p);
-    }
-  }
-
-  const [support, canOpfs, distro] = await Promise.all([supportPromise, opfsPromise, distroPromise]);
+  const support = await checkSupport();
 
   if (!support.ok) {
     await termInitPromise;
@@ -1313,7 +1300,34 @@ async function boot(): Promise<void> {
     return;
   }
 
+  // Prefetch selected CDN binary tools (e.g. azldev) in parallel with VM boot so install is nearly instant.
+  const toolsOnBoot = getEffectiveToolsToInstall();
+  toolPrefetchPromises = new Map();
+  for (const id of toolsOnBoot) {
+    const spec = getToolSpec(id);
+    if (spec.kind === "binary") {
+      const p = prefetchBinaryTool(DISTRO_BASE_URL, id);
+      p.catch(() => {});
+      toolPrefetchPromises.set(id, p);
+    }
+  }
+
   try {
+    // Download/compile unkernel.wasm in parallel with distros.json + OPFS probe (eliminates sequential waterfall).
+    const opfsPromise = bootCfg.useWorker ? opfsAvailable() : Promise.resolve(false);
+    const distroPromise = resolveDistroUrl(bootCfg.init);
+    const kernelPromise = loadKernelModule(bundledKernelUrl, {
+      what: "kernel",
+      smp: bootCfg.useWorker && bootCfg.cpus > 1,
+      fetch: { cache: "default" },
+      onProgress: handleBootProgress,
+    }).then((mod) => {
+      handleBootProgress({ stage: "compiled", ms: 0, memory64: true });
+      return mod;
+    });
+
+    const [canOpfs, distro, kernelMod] = await Promise.all([opfsPromise, distroPromise, kernelPromise]);
+
     const distroSpec =
       distro.sha256 || distro.prefetch
         ? {
@@ -1329,8 +1343,8 @@ async function boot(): Promise<void> {
         currentStorageBackend = canOpfs ? "opfs" : "idb";
         diskStatusEl.textContent = canOpfs ? "OPFS /data" : "IDB /data";
 
-        return createKernel({
-          worker: true,
+        const workerOpts = {
+          worker: true as const,
           cpus: bootCfg.cpus,
           memoryMiB: bootCfg.memoryMiB,
           zram: bootCfg.zram,
@@ -1338,28 +1352,35 @@ async function boot(): Promise<void> {
           distro: distroSpec,
           disks: [
             {
-              kind: "data",
+              kind: "data" as const,
               name: DATA_DISK_NAME,
-              template: "bundled",
-              backend: canOpfs ? "opfs" : "idb",
+              template: "bundled" as const,
+              backend: (canOpfs ? "opfs" : "idb") as "opfs" | "idb",
             },
           ],
           net: bootCfg.netEnabled
             ? {
-                kind: "net",
-                backend: { kind: "wisp", servers: [bootCfg.wispUrl] },
+                kind: "net" as const,
+                backend: { kind: "wisp" as const, servers: [bootCfg.wispUrl] },
               }
             : undefined,
           consoleSize: terminals.getConsoleSize(),
-          onOutput: (bytes) => terminals.writeConsoleOutput(bytes),
+          onOutput: (bytes: Uint8Array) => terminals.writeConsoleOutput(bytes),
           onProgress: handleBootProgress,
-        });
+        };
+
+        try {
+          return await createKernel({ ...workerOpts, kernel: kernelMod });
+        } catch (err) {
+          // Fallback for engines that cannot structured-clone a WebAssembly.Module into a worker.
+          if (err instanceof Error && err.message.includes("cannot send the kernel to the worker")) {
+            return createKernel({ ...workerOpts, compileInWorker: true });
+          }
+          throw err;
+        }
       }
 
-      const mod = await loadKernelModule(bundledKernelUrl, {
-        onProgress: handleBootProgress,
-      });
-      const bootInfo = bundledBoot(mod);
+      const bootInfo = bundledBoot(kernelMod);
       const disks = [];
       if (bootInfo.datadisk) {
         currentStorageBackend = "idb";
@@ -1371,7 +1392,7 @@ async function boot(): Promise<void> {
       }
 
       return createKernel({
-        kernel: mod,
+        kernel: kernelMod,
         memoryMiB: bootCfg.memoryMiB,
         zram: bootCfg.zram,
         ...(bootCfg.init === "systemd" ? { cmdline: `${bootInfo.cmdline} azl.init=systemd` } : {}),
@@ -1611,6 +1632,10 @@ btnNetChip.addEventListener("click", openSettingsModal);
 btnTheme.addEventListener("click", () => {
   applyTheme(prefs.theme === "dark" ? "light" : "dark");
   terminals.focusActive();
+});
+
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) updateHostTelemetry();
 });
 
 document.addEventListener("click", (e) => {

@@ -60,6 +60,8 @@ function serveRangeFile(req: IncomingMessage, res: ServerResponse, filePath: str
 }
 
 function azureLinuxDevPlugin(): Plugin {
+  let distroBaseUrl = "";
+
   const attach = (middlewares: { use: Function }, httpServer: Server | null) => {
     middlewares.use((req: IncomingMessage, res: ServerResponse, next: () => void) => {
       // Required for SharedArrayBuffer (SMP multi-CPU + worker shared rings) & OPFS.
@@ -124,6 +126,24 @@ function azureLinuxDevPlugin(): Plugin {
 
   return {
     name: "azurelinux-unkernel",
+    configResolved(config) {
+      distroBaseUrl = (config.env.VITE_DISTRO_BASE_URL ?? process.env.VITE_DISTRO_BASE_URL ?? "").trim();
+    },
+    transformIndexHtml() {
+      if (!distroBaseUrl || !/^https?:\/\//i.test(distroBaseUrl)) return [];
+      try {
+        const origin = new URL(distroBaseUrl).origin;
+        return [
+          {
+            tag: "link",
+            attrs: { rel: "preconnect", href: origin, crossorigin: "" },
+            injectTo: "head",
+          },
+        ];
+      } catch {
+        return [];
+      }
+    },
     configureServer(server) {
       attach(server.middlewares, server.httpServer as Server | null);
     },
