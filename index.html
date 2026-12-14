@@ -97,6 +97,25 @@
           <div class="boot-progress-bar" id="boot-progress-bar"></div>
         </div>
 
+        <div class="setup-banner" id="setup-banner" hidden role="status" aria-live="polite">
+          <div class="setup-banner-left">
+            <span class="setup-spinner" id="setup-spinner" aria-hidden="true"></span>
+            <span class="setup-status-icon" id="setup-status-icon" hidden aria-hidden="true"></span>
+            <span class="setup-banner-text" id="setup-banner-text">Installing tools…</span>
+          </div>
+          <div class="setup-banner-actions">
+            <button type="button" id="btn-setup-log" class="setup-btn" aria-expanded="false">View log</button>
+            <button type="button" id="btn-setup-retry" class="setup-btn primary" hidden>Retry</button>
+            <button type="button" id="btn-setup-copy" class="setup-btn" hidden>Copy cmd</button>
+            <button type="button" id="btn-setup-cancel" class="setup-btn">Cancel</button>
+            <button type="button" id="btn-setup-dismiss" class="setup-btn" hidden aria-label="Dismiss">×</button>
+          </div>
+        </div>
+
+        <div class="setup-log-panel" id="setup-log-panel" hidden>
+          <pre id="setup-log-pre"></pre>
+        </div>
+
         <div id="term-stack" class="term-stack"></div>
 
         <div class="boot-pill hidden" id="boot-pill" role="status" aria-live="polite">
@@ -106,13 +125,15 @@
 
         <div class="welcome-overlay" id="welcome-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="welcome-title">
           <div class="welcome-card">
-            <div class="welcome-badge">
-              <span class="welcome-badge-dot" aria-hidden="true"></span>
-              <span>Azure Linux 4.0 · aarch64</span>
+            <div class="welcome-top">
+              <h2 id="welcome-title">Azure Linux 4.0, in your browser</h2>
+              <span class="welcome-badge">
+                <span class="welcome-badge-dot" aria-hidden="true"></span>
+                <span>aarch64</span>
+              </span>
             </div>
-            <h2 id="welcome-title">Azure Linux 4.0, in your browser</h2>
             <p class="welcome-lead">
-              Run Azure Linux 4.0 (aarch64) right inside this tab on <a class="welcome-link" href="https://github.com/pithings/unkernel" target="_blank" rel="noopener noreferrer">unkernel</a>'s Linux-in-WebAssembly kernel. Everything runs locally in your browser — nothing starts until you launch it.
+              Runs locally in this tab on <a class="welcome-link" href="https://github.com/pithings/unkernel" target="_blank" rel="noopener noreferrer">unkernel</a>'s Linux-in-WebAssembly kernel — nothing starts until you launch.
             </p>
 
             <ul class="welcome-list">
@@ -123,8 +144,8 @@
                   </svg>
                 </span>
                 <div>
-                  <strong>Real Azure Linux userland</strong>
-                  <p>Stock ARM64 packages (<code>bash</code>, <code>dnf5</code>, <code>rpm</code>, and <code>OpenSSL</code> with SymCrypt). Files and installed packages persist locally in browser storage (<code>/data</code>, up to 4 GiB).</p>
+                  <strong>Azure Linux userland</strong>
+                  <p>Stock ARM64 packages (<code>bash</code>, <code>dnf5</code>, <code>rpm</code>, <code>OpenSSL</code> + SymCrypt) with 4 GiB persistent <code>/data</code> storage.</p>
                 </div>
               </li>
               <li>
@@ -134,8 +155,8 @@
                   </svg>
                 </span>
                 <div>
-                  <strong>Shell tabs &amp; file transfer</strong>
-                  <p>Open extra tabs with <strong>+</strong>, drag and drop files anywhere to upload, or open <strong>Files</strong> to browse and download files back to your computer.</p>
+                  <strong>Tabs &amp; files</strong>
+                  <p>Open extra shells with <strong>+</strong>, drag &amp; drop files to upload, or browse and download via <strong>Files</strong>.</p>
                 </div>
               </li>
               <li>
@@ -146,22 +167,49 @@
                   </svg>
                 </span>
                 <div>
-                  <strong>Networking via Cloudflare Wisp</strong>
+                  <strong>Networking (Wisp)</strong>
                   <p id="welcome-net-note">
-                    Internet access (<code>dnf install</code>, <code>curl</code>, <code>git</code>) runs through a shared public Wisp proxy on Cloudflare Workers. It's free for trying things out, though Cloudflare-hosted sites (like <code>npm</code>) aren't reachable and heavy downloads may hit free-tier limits — you can switch to your own Wisp server anytime in <strong>Settings</strong>.
+                    Shared Cloudflare Worker proxy for <code>dnf</code>, <code>curl</code> &amp; <code>git</code> (free tier; Cloudflare sites like <code>npm</code> blocked) — switch in <strong>Settings</strong>.
                   </p>
                 </div>
               </li>
             </ul>
 
-            <div class="welcome-init" id="welcome-init-row">
-              <div class="welcome-init-info">
-                <strong>Startup mode</strong>
-                <span id="welcome-init-hint">Fast shell via minimal init (~150 ms, ~6 MiB) — best for quick CLI &amp; dnf5.</span>
+            <div class="welcome-options" id="welcome-options-card">
+              <div class="welcome-option-row" id="welcome-init-row">
+                <div class="welcome-option-info">
+                  <strong>Startup mode</strong>
+                  <span id="welcome-init-hint">Fast init (~150 ms, 6 MiB) — best for quick CLI &amp; dnf5.</span>
+                </div>
+                <div class="segmented" id="welcome-seg-init" role="radiogroup" aria-label="Startup mode">
+                  <button type="button" data-init="fast">Fast</button>
+                  <button type="button" data-init="systemd">systemd</button>
+                </div>
               </div>
-              <div class="segmented" id="welcome-seg-init" role="radiogroup" aria-label="Startup mode">
-                <button type="button" data-init="fast">Fast</button>
-                <button type="button" data-init="systemd">systemd</button>
+
+              <div class="welcome-tools" id="welcome-tools-row">
+                <div class="welcome-tools-head">
+                  <div class="welcome-option-info">
+                    <strong>Pre-install tools</strong>
+                    <span id="welcome-tools-sub">azldev, Azure CLI, PowerShell &amp; more · 2 GiB RAM recommended</span>
+                  </div>
+                  <button
+                    type="button"
+                    id="btn-welcome-tools-toggle"
+                    class="welcome-tools-toggle"
+                    aria-expanded="false"
+                    aria-controls="welcome-tools-body"
+                  >
+                    <span id="welcome-tools-toggle-label">Choose</span>
+                    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="m4.5 6.5 3.5 3.5 3.5-3.5" />
+                    </svg>
+                  </button>
+                </div>
+                <div class="welcome-tools-body" id="welcome-tools-body">
+                  <div class="tool-pill-grid" id="welcome-tools-grid" role="group" aria-label="Pre-install tools"></div>
+                  <span class="welcome-tools-summary" id="welcome-tools-summary" hidden></span>
+                </div>
               </div>
             </div>
 
@@ -408,6 +456,11 @@
               <label for="input-wisp">Wisp WebSocket URL</label>
               <input id="input-wisp" type="url" spellcheck="false" autocomplete="off" />
             </div>
+          </section>
+
+          <section class="settings-section">
+            <h3>Optional Tools</h3>
+            <div class="settings-tools-list" id="settings-tools-list"></div>
           </section>
 
           <section class="settings-section">

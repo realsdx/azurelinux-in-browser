@@ -40,6 +40,18 @@ import {
   type UserPrefs,
 } from "./prefs.ts";
 import { MAX_TABS, TerminalManager, type TabInfo } from "./terminals.ts";
+import {
+  checkInstalledTools,
+  getToolSpec,
+  installBinaryTool,
+  installRpmTool,
+  parseToolsParam,
+  prefetchBinaryTool,
+  TOOL_CATALOG,
+  ToolInstallCancelledError,
+  type PreparedBinaryTool,
+  type ToolId,
+} from "./tools.ts";
 import "./style.css";
 
 const DATA_DISK_NAME = "azl4-kwdata";
@@ -66,15 +78,32 @@ const iconFsExit = document.getElementById("icon-fs-exit")!;
 
 // Terminal stage & overlays
 const termStackEl = $<HTMLDivElement>("term-stack");
+const setupBannerEl = $<HTMLDivElement>("setup-banner");
+const setupSpinnerEl = $<HTMLSpanElement>("setup-spinner");
+const setupStatusIconEl = $<HTMLSpanElement>("setup-status-icon");
+const setupBannerTextEl = $<HTMLSpanElement>("setup-banner-text");
+const btnSetupLog = $<HTMLButtonElement>("btn-setup-log");
+const btnSetupRetry = $<HTMLButtonElement>("btn-setup-retry");
+const btnSetupCopy = $<HTMLButtonElement>("btn-setup-copy");
+const btnSetupCancel = $<HTMLButtonElement>("btn-setup-cancel");
+const btnSetupDismiss = $<HTMLButtonElement>("btn-setup-dismiss");
+const setupLogPanelEl = $<HTMLDivElement>("setup-log-panel");
+const setupLogPreEl = $<HTMLPreElement>("setup-log-pre");
 const bootProgressEl = $<HTMLDivElement>("boot-progress");
 const bootProgressBarEl = $<HTMLDivElement>("boot-progress-bar");
 const bootPillEl = $<HTMLDivElement>("boot-pill");
 const bootPillText = $<HTMLSpanElement>("boot-pill-text");
 const welcomeOverlayEl = $<HTMLDivElement>("welcome-overlay");
 const welcomeNetNoteEl = $<HTMLParagraphElement>("welcome-net-note");
-const welcomeInitRowEl = $<HTMLDivElement>("welcome-init-row");
+const welcomeOptionsCardEl = $<HTMLDivElement>("welcome-options-card");
 const welcomeInitHintEl = $<HTMLSpanElement>("welcome-init-hint");
 const welcomeSegInit = $<HTMLDivElement>("welcome-seg-init");
+const welcomeToolsRowEl = $<HTMLDivElement>("welcome-tools-row");
+const welcomeToolsSubEl = $<HTMLSpanElement>("welcome-tools-sub");
+const btnWelcomeToolsToggle = $<HTMLButtonElement>("btn-welcome-tools-toggle");
+const welcomeToolsToggleLabel = $<HTMLSpanElement>("welcome-tools-toggle-label");
+const welcomeToolsGridEl = $<HTMLDivElement>("welcome-tools-grid");
+const welcomeToolsSummaryEl = $<HTMLSpanElement>("welcome-tools-summary");
 const btnWelcomeSettings = $<HTMLButtonElement>("btn-welcome-settings");
 const btnWelcomeStart = $<HTMLButtonElement>("btn-welcome-start");
 const findBarEl = $<HTMLDivElement>("find-bar");
@@ -146,6 +175,7 @@ const chkZram = $<HTMLInputElement>("chk-zram");
 const chkNet = $<HTMLInputElement>("chk-net");
 const wispFieldEl = $<HTMLDivElement>("wisp-field");
 const inputWisp = $<HTMLInputElement>("input-wisp");
+const settingsToolsListEl = $<HTMLDivElement>("settings-tools-list");
 const segTheme = $<HTMLDivElement>("seg-theme");
 const btnFontDec = $<HTMLButtonElement>("btn-font-dec");
 const btnFontInc = $<HTMLButtonElement>("btn-font-inc");
@@ -182,6 +212,19 @@ let currentFilesDir = "/home/user";
 let filesLoading = false;
 let touchCtrlLatched = false;
 let dragDepth = 0;
+
+// Optional on-demand tool pre-install state
+const selectedTools = new Set<ToolId>(parseToolsParam());
+let installedTools = new Set<ToolId>();
+let toolQueueRunning = false;
+let activeInstallTool: ToolId | null = null;
+const queuedTools: ToolId[] = [];
+let toolInstallAbort: AbortController | null = null;
+let failedToolIds: ToolId[] = [];
+let failedToolCommand = "";
+let setupAutoHideTimer: number | null = null;
+let setupLogText = "";
+let toolPrefetchPromises = new Map<ToolId, Promise<PreparedBinaryTool>>();
 
 // ── Toast notifications ───────────────────────────────────────────────
 
@@ -314,10 +357,10 @@ function updateWelcomeNote(): void {
   const isLocalHost = location.hostname === "localhost" || location.hostname === "127.0.0.1";
   if (isLocalHost) {
     welcomeNetNoteEl.innerHTML =
-      "Internet access (<code>dnf install</code>, <code>curl</code>, <code>git</code>) runs through your local dev Wisp proxy (<code>/wisp/</code>). Public Cloudflare deployments use a shared Worker proxy with free-tier limits — you can change the Wisp URL anytime in <strong>Settings</strong>.";
+      "Local dev <code>/wisp/</code> proxy for <code>dnf</code>, <code>curl</code> &amp; <code>git</code> — customizable anytime in <strong>Settings</strong>.";
   } else {
     welcomeNetNoteEl.innerHTML =
-      "Internet access (<code>dnf install</code>, <code>curl</code>, <code>git</code>) runs through a shared public Wisp proxy on Cloudflare Workers. It's free to try, though Cloudflare-hosted sites (like <code>npm</code>) aren't reachable and heavy downloads may hit free-tier limits — you can switch to your own Wisp server anytime in <strong>Settings</strong>.";
+      "Shared Cloudflare Worker proxy for <code>dnf</code>, <code>curl</code> &amp; <code>git</code> (free tier; Cloudflare sites like <code>npm</code> blocked) — switch in <strong>Settings</strong>.";
   }
 }
 
@@ -328,9 +371,351 @@ function syncWelcomeInitUi(): void {
   }
   welcomeInitHintEl.textContent =
     mode === "systemd"
-      ? "Full systemd PID 1 (~2 s, ~16 MiB first download) — enables systemctl, journalctl & services."
-      : "Fast shell via minimal init (~150 ms, ~6 MiB) — best for quick CLI & dnf5.";
-  welcomeInitRowEl.hidden = vmStarted;
+      ? "Full systemd PID 1 (~2 s, 16 MiB) — systemctl, journalctl & services."
+      : "Fast init (~150 ms, 6 MiB) — best for quick CLI & dnf5.";
+  welcomeOptionsCardEl.hidden = vmStarted;
+  renderWelcomeTools();
+}
+
+function getEffectiveToolsToInstall(): ToolId[] {
+  const netOn = bootCfg.netEnabled;
+  return TOOL_CATALOG.filter((t) => selectedTools.has(t.id) && (!t.needsGuestNet || netOn)).map((t) => t.id);
+}
+
+function renderWelcomeTools(): void {
+  const netOn = bootCfg.netEnabled;
+  welcomeToolsGridEl.textContent = "";
+  for (const tool of TOOL_CATALOG) {
+    const disabled = tool.needsGuestNet && !netOn;
+    const checked = selectedTools.has(tool.id) && !disabled;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "tool-pill";
+    btn.disabled = disabled;
+    btn.setAttribute("aria-pressed", checked ? "true" : "false");
+    btn.title = disabled
+      ? `${tool.name} requires networking (enable Wisp in Settings)`
+      : `${tool.shortDesc} · ${tool.sizeLabel}, ${tool.timeLabel}`;
+
+    const main = document.createElement("span");
+    main.className = "tool-pill-main";
+
+    const check = document.createElement("span");
+    check.className = "tool-pill-check";
+    check.textContent = checked ? "✓" : "";
+
+    const name = document.createElement("span");
+    name.className = "tool-pill-name";
+    name.textContent = tool.name;
+
+    main.append(check, name);
+
+    const meta = document.createElement("span");
+    meta.className = "tool-pill-meta";
+    meta.textContent = tool.sizeLabel;
+
+    btn.append(main, meta);
+    btn.addEventListener("click", () => {
+      if (selectedTools.has(tool.id)) selectedTools.delete(tool.id);
+      else selectedTools.add(tool.id);
+      renderWelcomeTools();
+      renderSettingsTools();
+    });
+    welcomeToolsGridEl.appendChild(btn);
+  }
+
+  const active = getEffectiveToolsToInstall();
+  welcomeToolsToggleLabel.textContent = active.length > 0 ? `${active.length} selected` : "Choose";
+  btnWelcomeToolsToggle.classList.toggle("has-selection", active.length > 0);
+
+  if (active.length === 0) {
+    welcomeToolsSubEl.textContent = !netOn
+      ? "Network off — RPM tools disabled (azldev still available)"
+      : "azldev, Azure CLI, PowerShell & more · 2 GiB RAM recommended";
+    welcomeToolsSummaryEl.hidden = true;
+  } else {
+    const specs = active.map(getToolSpec);
+    welcomeToolsSubEl.textContent = `${specs.map((s) => s.name).join(", ")} · saved in /data once`;
+    const label =
+      specs.length === 1
+        ? `${specs[0].name} (${specs[0].sizeLabel}, ${specs[0].timeLabel})`
+        : specs.map((s) => s.name).join(" + ");
+    const rec2G = specs.some((s) => s.recommendedMemMiB >= 2048) && bootCfg.memoryMiB < 2048;
+    welcomeToolsSummaryEl.textContent = `Installs after launch: ${label}${rec2G ? " · 2 GiB RAM recommended" : ""}.`;
+    welcomeToolsSummaryEl.hidden = false;
+  }
+}
+
+function renderSettingsTools(): void {
+  settingsToolsListEl.textContent = "";
+  const netOn = bootCfg.netEnabled;
+  for (const tool of TOOL_CATALOG) {
+    const row = document.createElement("div");
+    row.className = "settings-tool-row";
+
+    const info = document.createElement("div");
+    info.className = "settings-tool-info";
+    const title = document.createElement("strong");
+    title.textContent = tool.name;
+    const sub = document.createElement("span");
+    const ramHint = tool.recommendedMemMiB >= 2048 ? " · 2 GiB RAM recommended" : "";
+    sub.textContent = `${tool.shortDesc} · ${tool.sizeLabel} (${tool.timeLabel})${ramHint}`;
+    info.append(title, sub);
+    row.appendChild(info);
+
+    if (vmStarted) {
+      const isInstalling = activeInstallTool === tool.id || queuedTools.includes(tool.id);
+      if (installedTools.has(tool.id)) {
+        const badge = document.createElement("span");
+        badge.className = "tool-status-badge installed";
+        badge.textContent = "Installed";
+        row.appendChild(badge);
+      } else if (isInstalling) {
+        const badge = document.createElement("span");
+        badge.className = "tool-status-badge installing";
+        badge.textContent = activeInstallTool === tool.id ? "Installing…" : "Queued";
+        row.appendChild(badge);
+      } else {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "settings-tool-btn";
+        btn.textContent = "Install";
+        const blockedByNet = tool.needsGuestNet && !netOn;
+        btn.disabled = !vmReady || blockedByNet;
+        if (blockedByNet) btn.title = "Enable networking to install RPM tools";
+        btn.addEventListener("click", () => {
+          closeSettingsModal();
+          void enqueueToolInstalls([tool.id]);
+        });
+        row.appendChild(btn);
+      }
+    } else {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      const blockedByNet = tool.needsGuestNet && !netOn;
+      const isSelected = selectedTools.has(tool.id) && !blockedByNet;
+      btn.className = `settings-tool-btn${isSelected ? " selected" : ""}`;
+      btn.textContent = isSelected ? "✓ Pre-install" : "Pre-install";
+      btn.disabled = blockedByNet;
+      if (blockedByNet) btn.title = "Enable networking to install RPM tools";
+      btn.addEventListener("click", () => {
+        if (selectedTools.has(tool.id)) selectedTools.delete(tool.id);
+        else selectedTools.add(tool.id);
+        renderWelcomeTools();
+        renderSettingsTools();
+      });
+      row.appendChild(btn);
+    }
+
+    settingsToolsListEl.appendChild(row);
+  }
+}
+
+function appendSetupLog(text: string): void {
+  const MAX_LOG = 64 * 1024;
+  setupLogText += text.replace(/\r(?!\n)/g, "\n");
+  if (setupLogText.length > MAX_LOG) {
+    setupLogText = setupLogText.slice(-MAX_LOG);
+  }
+  setupLogPreEl.textContent = setupLogText;
+  if (!setupLogPanelEl.hidden) {
+    setupLogPanelEl.scrollTop = setupLogPanelEl.scrollHeight;
+  }
+}
+
+function setSetupBanner(opts: {
+  visible: boolean;
+  tone?: "running" | "ok" | "warn";
+  text?: string;
+  showRetry?: boolean;
+  showCopy?: boolean;
+  showCancel?: boolean;
+  showDismiss?: boolean;
+}): void {
+  if (setupAutoHideTimer) {
+    clearTimeout(setupAutoHideTimer);
+    setupAutoHideTimer = null;
+  }
+  if (!opts.visible) {
+    setupBannerEl.hidden = true;
+    setupLogPanelEl.hidden = true;
+    btnSetupLog.setAttribute("aria-expanded", "false");
+    btnSetupLog.textContent = "View log";
+    requestAnimationFrame(() => terminals.fitActive());
+    return;
+  }
+  const tone = opts.tone ?? "running";
+  setupBannerEl.className = `setup-banner${tone === "running" ? "" : ` ${tone}`}`;
+  setupSpinnerEl.hidden = tone !== "running";
+  setupStatusIconEl.hidden = tone === "running";
+  setupStatusIconEl.textContent = tone === "ok" ? "✓" : "!";
+  if (opts.text !== undefined) setupBannerTextEl.textContent = opts.text;
+  btnSetupRetry.hidden = !opts.showRetry;
+  btnSetupCopy.hidden = !opts.showCopy;
+  btnSetupCancel.hidden = !opts.showCancel;
+  btnSetupDismiss.hidden = !opts.showDismiss;
+  setupBannerEl.hidden = false;
+  requestAnimationFrame(() => terminals.fitActive());
+}
+
+async function enqueueToolInstalls(ids: ToolId[]): Promise<void> {
+  if (!vm || !vmReady || ids.length === 0) return;
+
+  for (const id of ids) {
+    if (installedTools.has(id) || activeInstallTool === id || queuedTools.includes(id)) continue;
+    const spec = getToolSpec(id);
+    if (spec.needsGuestNet && !bootCfg.netEnabled) continue;
+    queuedTools.push(id);
+  }
+  renderSettingsTools();
+  if (toolQueueRunning || queuedTools.length === 0) return;
+
+  toolQueueRunning = true;
+  try {
+    // Probe persistent /data once so already-installed tools skip cleanly without flashing UI.
+    const already = await checkInstalledTools(vm);
+    for (const id of already) installedTools.add(id);
+
+    const skipped: ToolId[] = [];
+    for (let i = queuedTools.length - 1; i >= 0; i--) {
+      if (installedTools.has(queuedTools[i])) {
+        skipped.push(queuedTools[i]);
+        queuedTools.splice(i, 1);
+      }
+    }
+    renderSettingsTools();
+
+    if (queuedTools.length === 0) {
+      if (!setupBannerEl.hidden && setupBannerEl.classList.contains("warn")) {
+        setSetupBanner({ visible: false });
+      }
+      if (skipped.length > 0) {
+        const names = skipped.reverse().map((id) => getToolSpec(id).name).join(", ");
+        showToast(`${names} already installed in /data`, "ok", 2600);
+      }
+      return;
+    }
+
+    failedToolIds = [];
+    failedToolCommand = "";
+    setupLogText = "";
+    setupLogPreEl.textContent = "";
+
+    let completed = 0;
+    let lastSucceededName = "";
+    let lastSucceededVersion = "";
+
+    while (queuedTools.length > 0 && vm && vmReady) {
+      const id = queuedTools.shift()!;
+      if (installedTools.has(id)) continue;
+      const spec = getToolSpec(id);
+      activeInstallTool = id;
+      renderSettingsTools();
+
+      const stepNum = completed + 1;
+      const totalNow = completed + 1 + queuedTools.length;
+      setSetupBanner({
+        visible: true,
+        tone: "running",
+        text:
+          totalNow > 1
+            ? `Installing ${spec.name} (${stepNum} of ${totalNow})…`
+            : `Installing ${spec.name}…`,
+        showCancel: true,
+      });
+
+      const controller = new AbortController();
+      toolInstallAbort = controller;
+
+      try {
+        if (spec.kind === "binary") {
+          const prefetched = toolPrefetchPromises.get(id);
+          toolPrefetchPromises.delete(id);
+          const res = await installBinaryTool(vm, spec, DISTRO_BASE_URL, {
+            prefetched,
+            onLog: appendSetupLog,
+            signal: controller.signal,
+          });
+          lastSucceededVersion = res.version ?? "";
+        } else {
+          await installRpmTool(vm, spec, {
+            onLog: appendSetupLog,
+            signal: controller.signal,
+          });
+          lastSucceededVersion = "";
+        }
+
+        installedTools.add(id);
+        completed++;
+        lastSucceededName = spec.name;
+        if (spec.postNote) {
+          showToast(spec.postNote, "info", 5500);
+        }
+        // Re-check installed tools if more RPM items remain (e.g. 'mock' already installs 'git').
+        if (queuedTools.length > 0 && vm && vmReady) {
+          const refreshed = await checkInstalledTools(vm);
+          for (const foundId of refreshed) installedTools.add(foundId);
+        }
+        renderSettingsTools();
+      } catch (err) {
+        activeInstallTool = null;
+        toolInstallAbort = null;
+        const remaining = [id, ...queuedTools.splice(0)];
+        failedToolIds = remaining;
+        failedToolCommand = spec.manualCommand ?? "";
+        renderSettingsTools();
+
+        if (err instanceof ToolInstallCancelledError) {
+          appendSetupLog(`\n! Cancelled ${spec.name} installation.\n`);
+          setSetupBanner({
+            visible: true,
+            tone: "warn",
+            text: `Cancelled installing ${spec.name}`,
+            showRetry: true,
+            showCopy: Boolean(failedToolCommand),
+            showDismiss: true,
+          });
+        } else {
+          const msg = err instanceof Error ? err.message : String(err);
+          appendSetupLog(`\nERROR: ${msg}\n`);
+          setSetupBanner({
+            visible: true,
+            tone: "warn",
+            text: `Could not install ${spec.name} — check log or retry`,
+            showRetry: true,
+            showCopy: Boolean(failedToolCommand),
+            showDismiss: true,
+          });
+        }
+        return;
+      } finally {
+        activeInstallTool = null;
+        toolInstallAbort = null;
+        renderSettingsTools();
+      }
+    }
+
+    if (vm && vmReady && completed > 0) {
+      void vm.sync({ timeout: 5000 }).catch(() => {});
+      const doneText =
+        completed === 1
+          ? `${lastSucceededName}${lastSucceededVersion ? ` ${lastSucceededVersion}` : ""} ready`
+          : `${completed} tools installed & saved in /data`;
+      setSetupBanner({
+        visible: true,
+        tone: "ok",
+        text: doneText,
+        showDismiss: true,
+      });
+      setupAutoHideTimer = window.setTimeout(() => {
+        if (setupLogPanelEl.hidden) {
+          setSetupBanner({ visible: false });
+        }
+      }, 4500);
+    }
+  } finally {
+    toolQueueRunning = false;
+  }
 }
 
 function openWelcomeOverlay(): void {
@@ -766,11 +1151,13 @@ function syncSettingsUi(): void {
   if (!vmStarted) {
     bootCfg = resolveBootConfig(prefs);
     updateNetChip();
+    renderWelcomeTools();
     setVmStatus(
       "idle",
       `Ready · ${bootCfg.memoryMiB} MiB · ${bootCfg.cpus} vCPU${bootCfg.init === "systemd" ? " · systemd" : ""}`,
     );
   }
+  renderSettingsTools();
 
   const needsReboot = vmStarted && bootConfigDiffers(bootCfg, prefs);
   restartHintEl.hidden = !needsReboot;
@@ -788,6 +1175,12 @@ function openSettingsModal(): void {
         : "Persistent Disk";
   settingsModal.hidden = false;
   void refreshGuestMeters();
+  if (vm && vmReady) {
+    void checkInstalledTools(vm).then((found) => {
+      installedTools = found;
+      renderSettingsTools();
+    });
+  }
 }
 
 function closeSettingsModal(): void {
@@ -803,6 +1196,13 @@ function closeSettingsModal(): void {
 
 async function stopVm(syncFirst = false): Promise<void> {
   vmReady = false;
+  if (toolInstallAbort) {
+    toolInstallAbort.abort();
+    toolInstallAbort = null;
+  }
+  queuedTools.length = 0;
+  activeInstallTool = null;
+  setSetupBanner({ visible: false });
   setVmControlsEnabled(false);
   if (statsTimer) {
     clearInterval(statsTimer);
@@ -874,6 +1274,18 @@ async function boot(): Promise<void> {
   const termInitPromise = terminals.initConsole();
   const opfsPromise = bootCfg.useWorker ? opfsAvailable() : Promise.resolve(false);
   const distroPromise = resolveDistroUrl(bootCfg.init);
+
+  // Prefetch selected CDN binary tools (e.g. azldev) in parallel with VM boot so install is nearly instant.
+  const toolsOnBoot = getEffectiveToolsToInstall();
+  toolPrefetchPromises = new Map();
+  for (const id of toolsOnBoot) {
+    const spec = getToolSpec(id);
+    if (spec.kind === "binary") {
+      const p = prefetchBinaryTool(DISTRO_BASE_URL, id);
+      p.catch(() => {});
+      toolPrefetchPromises.set(id, p);
+    }
+  }
 
   const [support, canOpfs, distro] = await Promise.all([supportPromise, opfsPromise, distroPromise]);
 
@@ -989,10 +1401,20 @@ async function boot(): Promise<void> {
     if (vmReady) {
       if (statsTimer) clearInterval(statsTimer);
       statsTimer = window.setInterval(updateHostTelemetry, 2500);
+      if (toolsOnBoot.length > 0) {
+        void enqueueToolInstalls(toolsOnBoot);
+      }
     }
 
     const exited = await vm.exited;
     vmReady = false;
+    if (toolInstallAbort) {
+      toolInstallAbort.abort();
+      toolInstallAbort = null;
+    }
+    queuedTools.length = 0;
+    activeInstallTool = null;
+    setSetupBanner({ visible: false });
     setVmControlsEnabled(false);
     if (statsTimer) {
       clearInterval(statsTimer);
@@ -1345,6 +1767,61 @@ btnWelcomeSettings.addEventListener("click", () => {
   welcomeOverlayEl.hidden = true;
   openSettingsModal();
 });
+
+const toggleWelcomeTools = (): void => {
+  const expanded = welcomeToolsRowEl.classList.toggle("expanded");
+  btnWelcomeToolsToggle.setAttribute("aria-expanded", expanded ? "true" : "false");
+  if (expanded) {
+    welcomeToolsRowEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+};
+
+btnWelcomeToolsToggle.addEventListener("click", (e) => {
+  e.stopPropagation();
+  toggleWelcomeTools();
+});
+
+welcomeToolsRowEl.querySelector(".welcome-tools-head")?.addEventListener("click", toggleWelcomeTools);
+
+btnSetupLog.addEventListener("click", () => {
+  const willOpen = setupLogPanelEl.hidden;
+  setupLogPanelEl.hidden = !willOpen;
+  btnSetupLog.setAttribute("aria-expanded", willOpen ? "true" : "false");
+  btnSetupLog.textContent = willOpen ? "Hide log" : "View log";
+  if (willOpen) {
+    setupLogPanelEl.scrollTop = setupLogPanelEl.scrollHeight;
+  }
+  requestAnimationFrame(() => terminals.fitActive());
+});
+
+btnSetupCancel.addEventListener("click", () => {
+  toolInstallAbort?.abort();
+});
+
+btnSetupRetry.addEventListener("click", () => {
+  if (failedToolIds.length > 0) {
+    const retryIds = [...failedToolIds];
+    failedToolIds = [];
+    void enqueueToolInstalls(retryIds);
+  }
+});
+
+btnSetupCopy.addEventListener("click", () => {
+  if (!failedToolCommand) return;
+  void navigator.clipboard?.writeText(failedToolCommand).then(
+    () => showToast("Copied install command to clipboard", "ok", 2000),
+    () => showToast("Clipboard unavailable", "err"),
+  );
+});
+
+btnSetupDismiss.addEventListener("click", () => {
+  setSetupBanner({ visible: false });
+});
+
+if (selectedTools.size > 0) {
+  welcomeToolsRowEl.classList.add("expanded");
+  btnWelcomeToolsToggle.setAttribute("aria-expanded", "true");
+}
 
 welcomeOverlayEl.addEventListener("click", (e) => {
   if (e.target === welcomeOverlayEl && vmStarted) {

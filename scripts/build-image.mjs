@@ -58,6 +58,7 @@ const PINS = JSON.parse(readFileSync(path.join(GUEST_DIR, "pins.json"), "utf8"))
 const args = new Set(process.argv.slice(2));
 const minimal = args.has("--minimal");
 const noBakeCache = args.has("--no-cache");
+const noTools = args.has("--no-tools");
 const forceTrace = args.has("--trace");
 const compressIdx = process.argv.indexOf("--compress");
 const compress = compressIdx >= 0 ? process.argv[compressIdx + 1] : "zstd";
@@ -105,6 +106,10 @@ function ensureErofsTools() {
     fsck: path.join(binDir, "fsck.erofs"),
     dump: path.join(binDir, "dump.erofs"),
   };
+}
+
+function ensureToolsArtifacts() {
+  return capture("bash", [path.join(ROOT, "scripts", "build-azldev.sh")]);
 }
 
 async function fetchLayer() {
@@ -395,7 +400,7 @@ async function bakePackagesInVm(tools, layerPath, stageDir) {
   const dec = new TextDecoder();
   const vm = await createKernel({
     distro: stage1Img,
-    memoryMiB: 1024,
+    memoryMiB: 2048,
     net: new NetStack({ backend: directBackend(), hostLoopback: false, log: () => {} }),
     log: () => {},
     onOutput: (b) => {
@@ -409,9 +414,13 @@ async function bakePackagesInVm(tools, layerPath, stageDir) {
       "u=/run/kw-lower/kw/tmp/upper",
       '[ -d "$u" ]',
       "touch /tmp/kw-stamp",
+      // Fill in /usr/sbin -> ../bin symlinks for pre-installed core:4 binaries BEFORE dnf5 install
+      // so RPM %post scriptlets (e.g. glibc-gconv-extra calling /usr/sbin/iconvconfig) succeed.
+      "echo '==> Syncing /usr/sbin base symlinks...'",
+      `rpm -q --filetriggers filesystem | sed -n 's/^[[:space:]]*\\["\\([^"]*\\)"\\] = true,.*/\\1/p' | while read -r n; do if [ -e "/usr/bin/$n" ] && [ ! -e "/usr/sbin/$n" ] && [ ! -L "/usr/sbin/$n" ]; then ln -s "../bin/$n" "/usr/sbin/$n"; fi; done`,
       "echo '==> Running dnf5 install...'",
       `dnf5 install -y --setopt=install_weak_deps=False --setopt=optional_metadata_types= --setopt=keepcache=False ${pkgs}`,
-      "echo '==> Refreshing /etc/ld.so.cache, systemd build caches & /usr/sbin base symlinks...'",
+      "echo '==> Refreshing /etc/ld.so.cache & systemd build caches...'",
       "systemd-sysusers",
       "journalctl --update-catalog",
       "ldconfig",
@@ -419,9 +428,6 @@ async function bakePackagesInVm(tools, layerPath, stageDir) {
       // so first-boot systemd skips redundant ldconfig/catalog/sysusers scans while keeping all units enabled.
       "/usr/lib/systemd/systemd-update-done",
       `sed -i 's/^TIMESTAMP_NSEC=.*/TIMESTAMP_NSEC=0/' /etc/.updated /var/.updated`,
-      // Fill in /usr/sbin -> ../bin symlinks for pre-installed core:4 binaries using
-      // Azure Linux filesystem RPM's own unmerged-sbin-symlinks list.
-      `rpm -q --filetriggers filesystem | sed -n 's/^[[:space:]]*\\["\\([^"]*\\)"\\] = true,.*/\\1/p' | while read -r n; do if [ -e "/usr/bin/$n" ] && [ ! -e "/usr/sbin/$n" ] && [ ! -L "/usr/sbin/$n" ]; then ln -s "../bin/$n" "/usr/sbin/$n"; fi; done`,
       "dnf5 info bash --cacheonly >/dev/null",
       "rpm -q sudo iproute procps-ng",
       "echo '==> Capturing overlay upper layer diff...'",
@@ -438,7 +444,11 @@ async function bakePackagesInVm(tools, layerPath, stageDir) {
       "tar -cf /tmp/kw-pkgs.tar --no-recursion --numeric-owner -T /tmp/kw-list",
     ].join("\n");
 
-    const r = await vm.exec("bash", ["-c", script], { timeout: 900_000, user: "root" });
+    const r = await vm.exec("bash", ["-c", script], {
+      timeout: 900_000,
+      maxBuffer: 16 * 1024 * 1024,
+      user: "root",
+    });
     if (r.stdout) process.stdout.write(r.stdout);
     if (r.stderr) process.stderr.write(r.stderr);
     if (r.exitCode !== 0) throw new Error(`Stage 1 VM build failed (exit ${r.exitCode ?? r.signal})`);
@@ -972,6 +982,10 @@ async function main() {
     console.log(`  SHA256     : ${sha256}`);
   } finally {
     rmSync(output, { recursive: true, force: true });
+  }
+  if (!minimal && !noTools && PINS.azldev) {
+    ensureToolsArtifacts();
+    console.log(`  Tools      : dist/tools/tools.json (azldev ${PINS.azldev.version} on-demand artifact)`);
   }
   console.log(`\nDone in ${((Date.now() - t0) / 1000).toFixed(1)}s!`);
 }

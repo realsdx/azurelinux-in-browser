@@ -544,7 +544,7 @@ button:disabled {
   display: flex;
   justify-content: center;
   align-items: flex-start;
-  padding: 20px;
+  padding: 12px 20px;
   background: var(--backdrop);
   backdrop-filter: blur(5px);
   overflow-y: auto;
@@ -560,19 +560,27 @@ button:disabled {
 .welcome-card {
   margin: auto;
   width: 100%;
-  max-width: 540px;
-  padding: 20px 24px 18px;
+  max-width: 650px;
+  padding: 16px 20px 14px;
   border-radius: 14px;
   background: var(--surface-elevated);
   border: 1px solid var(--border-strong);
   box-shadow: var(--shadow-lg);
 }
 
+.welcome-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 4px;
+}
+
 .welcome-badge {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  padding: 3px 10px;
+  gap: 6px;
+  padding: 2px 9px;
   border-radius: 999px;
   background: var(--accent-soft);
   border: 1px solid var(--accent-border);
@@ -580,7 +588,7 @@ button:disabled {
   font-family: var(--mono);
   font-size: 11px;
   font-weight: 500;
-  margin-bottom: 10px;
+  flex-shrink: 0;
 }
 
 .welcome-badge-dot {
@@ -591,17 +599,17 @@ button:disabled {
 }
 
 .welcome-card h2 {
-  margin: 0 0 6px;
-  font-size: 18px;
+  margin: 0;
+  font-size: 17.5px;
   font-weight: 600;
   letter-spacing: -0.02em;
   color: var(--text);
 }
 
 .welcome-lead {
-  margin: 0 0 14px;
-  font-size: 13px;
-  line-height: 1.5;
+  margin: 0 0 10px;
+  font-size: 12.5px;
+  line-height: 1.4;
   color: var(--text-secondary);
 }
 
@@ -612,23 +620,392 @@ button:disabled {
 
 .welcome-list {
   list-style: none;
-  margin: 0 0 10px;
+  margin: 0 0 8px;
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
 }
 
-.welcome-init {
+.welcome-options {
+  margin-bottom: 12px;
+  border-radius: 9px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+
+.welcome-option-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   padding: 9px 12px;
-  margin-bottom: 14px;
-  border-radius: 9px;
+}
+
+.welcome-option-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.welcome-option-info strong {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.welcome-option-info span {
+  font-size: 11.5px;
+  line-height: 1.38;
+  color: var(--text-secondary);
+}
+
+.welcome-tools {
+  border-top: 1px solid var(--border);
+}
+
+.welcome-tools-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 12px;
+  cursor: pointer;
+  user-select: none;
+  transition: background 0.12s ease;
+}
+
+.welcome-tools-head:hover {
+  background: color-mix(in srgb, var(--surface) 60%, transparent);
+}
+
+.welcome-tools-toggle {
+  display: inline-flex;
+  appearance: none;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text-secondary);
+  border-radius: 7px;
+  padding: 4px 9px;
+  font-size: 11.5px;
+  font-weight: 500;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: border-color 0.12s ease, background 0.12s ease, color 0.12s ease;
+}
+
+.welcome-tools-toggle:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.welcome-tools-toggle.has-selection {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.welcome-tools-toggle svg {
+  width: 13px;
+  height: 13px;
+  transition: transform 0.15s ease;
+}
+
+.welcome-tools.expanded .welcome-tools-toggle svg {
+  transform: rotate(180deg);
+}
+
+.welcome-tools:not(.expanded) .welcome-tools-body {
+  display: none;
+}
+
+.welcome-tools-body {
+  padding: 0 12px 10px;
+}
+
+.tool-pill-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.tool-pill {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.12s ease, background 0.12s ease;
+  min-width: 0;
+}
+
+.tool-pill:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--surface-hover);
+}
+
+.tool-pill[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.tool-pill-main {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.tool-pill-check {
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  border: 1.5px solid var(--border-strong);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: #ffffff;
+  font-size: 10px;
+  line-height: 1;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.tool-pill[aria-pressed="true"] .tool-pill-check {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.tool-pill-name {
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tool-pill-meta {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.tool-pill[aria-pressed="true"] .tool-pill-meta {
+  color: var(--accent);
+}
+
+.welcome-tools-summary {
+  display: block;
+  margin-top: 7px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--text-secondary);
+}
+
+/* ── Post-Launch Tool Setup Banner & Log ────────────────────────────── */
+
+.setup-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--text);
+  flex-shrink: 0;
+}
+
+.setup-banner.ok {
+  background: color-mix(in srgb, var(--ok) 12%, var(--surface));
+  border-bottom-color: color-mix(in srgb, var(--ok) 35%, var(--border));
+}
+
+.setup-banner.warn {
+  background: color-mix(in srgb, var(--warn) 12%, var(--surface));
+  border-bottom-color: color-mix(in srgb, var(--warn) 35%, var(--border));
+}
+
+.setup-banner-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.setup-spinner {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  border: 2px solid var(--border-strong);
+  border-top-color: var(--accent);
+  animation: spin 0.75s linear infinite;
+  flex-shrink: 0;
+}
+
+.setup-status-icon {
+  font-size: 13px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.setup-banner.ok .setup-status-icon {
+  color: var(--ok);
+}
+
+.setup-banner.warn .setup-status-icon {
+  color: var(--warn);
+}
+
+.setup-banner-text {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.setup-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.setup-btn {
+  appearance: none;
+  border: 1px solid var(--border-strong);
+  background: var(--bg);
+  color: var(--text-secondary);
+  border-radius: 5px;
+  padding: 2px 8px;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.setup-btn:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.setup-btn.primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #ffffff;
+}
+
+.setup-btn.primary:hover {
+  background: var(--accent-hover);
+}
+
+.setup-log-panel {
+  max-height: 180px;
+  overflow: auto;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+  padding: 8px 12px;
+  flex-shrink: 0;
+}
+
+.setup-log-panel pre {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* ── Settings Optional Tools List ───────────────────────────────────── */
+
+.settings-tools-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.settings-tool-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
   background: var(--bg);
   border: 1px solid var(--border);
+}
+
+.settings-tool-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.settings-tool-info strong {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.settings-tool-info span {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.tool-status-badge {
+  font-size: 11px;
+  font-weight: 500;
+  padding: 3px 8px;
+  border-radius: 6px;
+  flex-shrink: 0;
+}
+
+.tool-status-badge.installed {
+  color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 14%, transparent);
+}
+
+.tool-status-badge.installing {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.settings-tool-btn {
+  appearance: none;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+  border-radius: 6px;
+  padding: 4px 10px;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.settings-tool-btn:hover:not(:disabled) {
+  background: var(--surface-hover);
+  border-color: var(--accent);
+}
+
+.settings-tool-btn.selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 .welcome-init-info {
@@ -653,8 +1030,8 @@ button:disabled {
 .welcome-list li {
   display: flex;
   align-items: flex-start;
-  gap: 11px;
-  padding: 9px 11px;
+  gap: 10px;
+  padding: 7px 10px;
   border-radius: 9px;
   background: var(--bg);
   border: 1px solid var(--border);
@@ -680,16 +1057,16 @@ button:disabled {
 
 .welcome-list li > div > strong {
   display: block;
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--text);
-  margin-bottom: 2px;
+  margin-bottom: 1px;
 }
 
 .welcome-list p {
   margin: 0;
-  font-size: 12px;
-  line-height: 1.48;
+  font-size: 11.5px;
+  line-height: 1.38;
   color: var(--text-secondary);
 }
 
@@ -1742,14 +2119,23 @@ button:disabled {
     font-size: 16.5px;
   }
 
-  .welcome-init {
+  .welcome-option-row {
     flex-direction: column;
     align-items: stretch;
     gap: 8px;
   }
 
-  .welcome-init .segmented {
+  .welcome-option-row .segmented {
     align-self: flex-start;
+  }
+
+  .tool-pill-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .setup-banner {
+    flex-wrap: wrap;
+    gap: 6px;
   }
 
   .files-drawer {

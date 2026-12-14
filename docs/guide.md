@@ -9,6 +9,7 @@ This guide explains how the browser workbench works under the hood, how guest ne
 - **Startup mode:** Fast (the default) starts a shell with `kw-init`. Choose **systemd** for services, `systemctl`, and `journalctl`. Both boot the same `dist/azurelinux.erofs` image on [unkernel](https://github.com/pithings/unkernel) and share the same persistent `/data` disk.
 - **Lazy streaming:** The ~84 MiB root image isn't downloaded up front. Fast prefetches ~6 MiB in 2 HTTP `Range` requests, opt-in `systemd` prefetches ~16 MiB from the same image (reusing cached bytes when switching modes), and `dnf5`/`rpm`/`openssl` files warm in the background.
 - **Persistent `/data` disk:** Everything you write (your home directory, installed RPMs, config files) goes onto a 4 GiB ext4 overlay stored locally in your browser via OPFS (or IndexedDB if OPFS isn't available).
+- **Pre-install tools:** On the Welcome card (expandable under **Pre-install tools**) or anytime in **Settings → Optional Tools**, you can opt in to `azldev`, `Azure CLI`, `PowerShell`, `RPM Build (mock)`, `Git`, `Python 3`, `Go`, or `Node.js`. Nothing is downloaded unless selected — `azldev` streams from the CDN (~8 MiB gzipped, SHA-256 verified) while stock RPMs install via `dnf5` into persistent `/data` so you only pay the install once. URL deep-linking is supported (e.g., `?tools=azldev` or `?tools=azldev,git,python`).
 - **Differences from stock `mcr.microsoft.com/azurelinux/core:4`:** See [`docs/image-changes.md`](image-changes.md).
 
 ---

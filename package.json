@@ -11,6 +11,7 @@
   "scripts": {
     "build:image": "node scripts/build-image.mjs",
     "build:image:minimal": "node scripts/build-image.mjs --minimal",
+    "build:tools": "bash scripts/build-azldev.sh",
     "cli": "node scripts/cli.mjs",
     "test": "node scripts/smoke-test.mjs",
     "test:wisp": "node --test wisp/test.mjs",

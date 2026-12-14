@@ -26,5 +26,18 @@
     "openssl",
     "systemd",
     "dbus-broker"
-  ]
+  ],
+  "azldev": {
+    "version": "v1.3.0",
+    "url": "https://github.com/microsoft/azure-linux-dev-tools/archive/refs/tags/v1.3.0.tar.gz",
+    "sha256": "f15db28985a93c24b8da7913f9d3da4e7766ff6883d61035ceb36b954282a581",
+    "buildDate": "2026-12-04T18:56:51Z",
+    "goVersion": "1.26.12",
+    "goSha256": {
+      "darwin-arm64": "8b4ad658d0e26c675a8ea1577dd19720e0abaa71d1b74745fb780e271889674d",
+      "darwin-amd64": "2fe7122cfcb50fd1e41e804402900c9ff142bd00aa9e4ffaa0de4f0340b0b5e6",
+      "linux-amd64": "625e6b3f7170876645a980a9c5813c1bba8b3182ba2d06f002b8dcbb599b9f1f",
+      "linux-arm64": "f9d17b1a3568a74cf5ff519f43de64dd6b90460fb0fc875324b3df8aba991428"
+    }
+  }
 }

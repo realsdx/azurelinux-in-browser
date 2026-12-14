@@ -70,7 +70,9 @@ function azureLinuxDevPlugin(): Plugin {
       if (!pathname.startsWith("/distros/")) return next();
       const rel = pathname.slice("/distros/".length);
       const image = /^azurelinux(?:-([0-9a-f]{16}))?\.erofs$/.exec(rel);
-      if (rel !== "distros.json" && !image) {
+      const toolArchive = /^tools\/([a-z0-9-]+)-v[0-9.]+(?:-([0-9a-f]{16}))?-linux-arm64\.gz$/.exec(rel);
+      const isToolsJson = rel === "tools/tools.json";
+      if (rel !== "distros.json" && !image && !isToolsJson && !toolArchive) {
         res.statusCode = 404;
         res.end(`Not found: ${pathname}`);
         return;
@@ -89,12 +91,30 @@ function azureLinuxDevPlugin(): Plugin {
           }
         }
       }
+      // Map content-hashed /distros/tools/<tool>-vX-<hash>-linux-arm64.gz -> dist/tools/<file> when hash matches tools.json.
+      if (toolArchive?.[2] && !existsSync(filePath)) {
+        const toolsManifestPath = path.join(DIST_DIR, "tools", "tools.json");
+        if (existsSync(toolsManifestPath)) {
+          try {
+            const parsed = JSON.parse(readFileSync(toolsManifestPath, "utf8")) as {
+              tools?: Record<string, { file?: string; hashedFile?: string }>;
+            };
+            const baseName = rel.slice("tools/".length);
+            const entry = parsed?.tools?.[toolArchive[1]];
+            if (entry?.hashedFile === baseName && entry.file && !entry.file.includes("/") && !entry.file.includes("..")) {
+              filePath = path.join(DIST_DIR, "tools", entry.file);
+            }
+          } catch {
+            // Ignore malformed or mid-write tools.json; falls through to 404.
+          }
+        }
+      }
       if (!existsSync(filePath)) {
         res.statusCode = 404;
         res.end(`Not found: ${pathname}. Run 'pnpm build:image' first.`);
         return;
       }
-      serveRangeFile(req, res, filePath, Boolean(image?.[1]));
+      serveRangeFile(req, res, filePath, Boolean(image?.[1] || toolArchive?.[2]));
     });
 
     if (httpServer) {
