@@ -1,6 +1,7 @@
 import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import path from "node:path";
+import { gzipSync } from "node:zlib";
 import { defineConfig, type Plugin } from "vite";
 import { attachWispServer } from "./scripts/wisp-server.ts";
 
@@ -142,6 +143,36 @@ function azureLinuxDevPlugin(): Plugin {
         ];
       } catch {
         return [];
+      }
+    },
+    generateBundle(_options, bundle) {
+      // Pre-gzip unkernel.wasm (~13.3 MB -> ~5.0 MB) so static hosts (e.g. Cloudflare Workers Assets,
+      // which skips edge caching above 10 MiB) serve it as an immutable cache HIT with known Content-Length.
+      // unkernel's loadKernelModule() auto-decompresses gzip magic bytes natively via DecompressionStream.
+      for (const [fileName, item] of Object.entries(bundle)) {
+        if (item.type !== "asset") continue;
+        const base = path.basename(fileName);
+        if (!/^unkernel-[^/]+\.wasm$/.test(base)) continue;
+        const raw = typeof item.source === "string" ? Buffer.from(item.source) : Buffer.from(item.source);
+        const gz = gzipSync(raw, { level: 9 });
+        const gzBase = `${base}.gz`;
+        const gzFileName = `${fileName}.gz`;
+        delete bundle[fileName];
+        this.emitFile({
+          type: "asset",
+          fileName: gzFileName,
+          source: gz,
+        });
+        for (const chunk of Object.values(bundle)) {
+          if (chunk.type !== "chunk") continue;
+          if (chunk.code.includes(base)) {
+            chunk.code = chunk.code.replaceAll(base, gzBase);
+          }
+          if (chunk.viteMetadata?.importedAssets?.has(fileName)) {
+            chunk.viteMetadata.importedAssets.delete(fileName);
+            chunk.viteMetadata.importedAssets.add(gzFileName);
+          }
+        }
       }
     },
     configureServer(server) {
