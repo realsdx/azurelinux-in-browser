@@ -1,4 +1,4 @@
-import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
+import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
@@ -62,6 +62,9 @@ function serveRangeFile(req: IncomingMessage, res: ServerResponse, filePath: str
 
 function azureLinuxDevPlugin(): Plugin {
   let distroBaseUrl = "";
+  let isBuild = false;
+  const srcKernelWasm = path.resolve(import.meta.dirname, "node_modules", "unkernel", "dist", "unkernel.wasm");
+  const gzKernelPath = path.resolve(import.meta.dirname, ".cache", "unkernel.wasm.gz");
 
   const attach = (middlewares: { use: Function }, httpServer: Server | null) => {
     middlewares.use((req: IncomingMessage, res: ServerResponse, next: () => void) => {
@@ -129,6 +132,32 @@ function azureLinuxDevPlugin(): Plugin {
     name: "azurelinux-unkernel",
     configResolved(config) {
       distroBaseUrl = (config.env.VITE_DISTRO_BASE_URL ?? process.env.VITE_DISTRO_BASE_URL ?? "").trim();
+      isBuild = config.command === "build";
+    },
+    buildStart() {
+      // Pre-gzip unkernel.wasm (~13.3 MB -> ~5.0 MB) before Rollup asset hashing so static hosts
+      // (e.g. Cloudflare Workers Assets, which skips edge caching above 10 MiB) serve it as an
+      // immutable cache HIT with exact Content-Length, and index-*.js gets a fresh content hash.
+      // unkernel's loadKernelModule() auto-decompresses gzip magic bytes natively via DecompressionStream.
+      if (!isBuild || !existsSync(srcKernelWasm)) return;
+      const srcMtime = statSync(srcKernelWasm).mtimeMs;
+      if (!existsSync(gzKernelPath) || statSync(gzKernelPath).mtimeMs < srcMtime) {
+        mkdirSync(path.dirname(gzKernelPath), { recursive: true });
+        writeFileSync(gzKernelPath, gzipSync(readFileSync(srcKernelWasm), { level: 9 }));
+      }
+    },
+    transform(code, id) {
+      if (!isBuild) return null;
+      const normId = id.replace(/\\/g, "/");
+      if (!normId.endsWith("/node_modules/unkernel/dist/web.mjs")) return null;
+      const needle = 'new URL("./unkernel.wasm", import.meta.url)';
+      if (!code.includes(needle) || !existsSync(gzKernelPath)) return null;
+      let rel = path.relative(path.dirname(id), gzKernelPath).replace(/\\/g, "/");
+      if (!rel.startsWith(".")) rel = `./${rel}`;
+      return {
+        code: code.replace(needle, `new URL(${JSON.stringify(rel)}, import.meta.url)`),
+        map: null,
+      };
     },
     transformIndexHtml() {
       if (!distroBaseUrl || !/^https?:\/\//i.test(distroBaseUrl)) return [];
@@ -143,36 +172,6 @@ function azureLinuxDevPlugin(): Plugin {
         ];
       } catch {
         return [];
-      }
-    },
-    generateBundle(_options, bundle) {
-      // Pre-gzip unkernel.wasm (~13.3 MB -> ~5.0 MB) so static hosts (e.g. Cloudflare Workers Assets,
-      // which skips edge caching above 10 MiB) serve it as an immutable cache HIT with known Content-Length.
-      // unkernel's loadKernelModule() auto-decompresses gzip magic bytes natively via DecompressionStream.
-      for (const [fileName, item] of Object.entries(bundle)) {
-        if (item.type !== "asset") continue;
-        const base = path.basename(fileName);
-        if (!/^unkernel-[^/]+\.wasm$/.test(base)) continue;
-        const raw = typeof item.source === "string" ? Buffer.from(item.source) : Buffer.from(item.source);
-        const gz = gzipSync(raw, { level: 9 });
-        const gzBase = `${base}.gz`;
-        const gzFileName = `${fileName}.gz`;
-        delete bundle[fileName];
-        this.emitFile({
-          type: "asset",
-          fileName: gzFileName,
-          source: gz,
-        });
-        for (const chunk of Object.values(bundle)) {
-          if (chunk.type !== "chunk") continue;
-          if (chunk.code.includes(base)) {
-            chunk.code = chunk.code.replaceAll(base, gzBase);
-          }
-          if (chunk.viteMetadata?.importedAssets?.has(fileName)) {
-            chunk.viteMetadata.importedAssets.delete(fileName);
-            chunk.viteMetadata.importedAssets.add(gzFileName);
-          }
-        }
       }
     },
     configureServer(server) {
