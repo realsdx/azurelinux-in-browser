@@ -1,0 +1,118 @@
+name: Update Azure Linux 4.0 Image
+
+on:
+  schedule:
+    # Check MCR for a newer Azure Linux 4.0 arm64 release every Sunday at 06:00 UTC.
+    - cron: "0 6 * * 0"
+  workflow_dispatch:
+    inputs:
+      force_rebuild:
+        description: Rebuild and test even if guest/pins.json is already up to date
+        type: boolean
+        default: false
+      upload_r2:
+        description: Upload built image to Cloudflare R2 (requires CLOUDFLARE_* & R2_BUCKET secrets)
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: update-image
+  cancel-in-progress: false
+
+jobs:
+  check-and-build:
+    name: Check MCR, build EROFS & smoke-test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Check MCR for newer Azure Linux 4.0 arm64 release
+        id: check
+        run: |
+          out="$(node scripts/check-mcr-update.mjs --write)"
+          echo "$out"
+          {
+            echo "updated=$(node -e 'console.log(JSON.parse(process.argv[1]).updated)' "$out")"
+            echo "latest_tag=$(node -e 'console.log(JSON.parse(process.argv[1]).latestTag)' "$out")"
+            echo "manifest_digest=$(node -e 'console.log(JSON.parse(process.argv[1]).manifestDigest)' "$out")"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Install dependencies
+        if: steps.check.outputs.updated == 'true' || inputs.force_rebuild == true
+        run: pnpm install --frozen-lockfile
+
+      - name: Build boot-ordered Azure Linux 4.0 EROFS image
+        if: steps.check.outputs.updated == 'true' || inputs.force_rebuild == true
+        run: |
+          if ! pnpm build:image -- --no-cache; then
+            echo "Re-tracing boot/systemd file layout for new MCR release..."
+            pnpm build:image -- --trace
+          fi
+          cat dist/distros.json
+
+      - name: Run full end-to-end smoke tests (Fast + systemd + SymCrypt + live dnf5)
+        if: steps.check.outputs.updated == 'true' || inputs.force_rebuild == true
+        run: pnpm test
+
+      - name: Upload verified image to Cloudflare R2 (optional)
+        if: (steps.check.outputs.updated == 'true' || inputs.force_rebuild == true) && inputs.upload_r2 == true
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: |
+          if [ -z "${CLOUDFLARE_API_TOKEN:-}" ] || [ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ] || [ -z "${R2_BUCKET:-}" ]; then
+            echo "Skipping R2 upload: set CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, and R2_BUCKET secrets to enable."
+            exit 0
+          fi
+          HASHED_FILE="$(node -p 'JSON.parse(require("fs").readFileSync("dist/distros.json","utf8")).distros[0].hashedFile')"
+          npx wrangler r2 object put "$R2_BUCKET/$HASHED_FILE" \
+            --file dist/azurelinux.erofs \
+            --content-type "application/octet-stream" \
+            --cache-control "public, max-age=31536000, immutable" \
+            --remote
+          npx wrangler r2 object put "$R2_BUCKET/distros.json" \
+            --file dist/distros.json \
+            --content-type "application/json; charset=utf-8" \
+            --cache-control "no-cache" \
+            --remote
+
+      - name: Open PR if pins or trace lists changed
+        if: steps.check.outputs.updated == 'true' || inputs.force_rebuild == true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LATEST_TAG: ${{ steps.check.outputs.latest_tag }}
+          MANIFEST_DIGEST: ${{ steps.check.outputs.manifest_digest }}
+        run: |
+          if git diff --quiet -- guest/pins.json guest/boot-files guest/warm-files guest/systemd-boot-files; then
+            echo "No tracked file changes to commit."
+            exit 0
+          fi
+          BRANCH="chore/azl4-${LATEST_TAG}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$BRANCH"
+          git add guest/pins.json guest/boot-files guest/warm-files guest/systemd-boot-files
+          git commit -m "update: bump Azure Linux 4.0 base image to ${LATEST_TAG}" \
+            -m "Update guest/pins.json to mcr.microsoft.com/azurelinux/core:${LATEST_TAG} (${MANIFEST_DIGEST}) after verifying EROFS build and all smoke tests."
+          git push --force-with-lease -u origin "$BRANCH"
+          gh pr create \
+            --base main \
+            --head "$BRANCH" \
+            --title "update: bump Azure Linux 4.0 base image to ${LATEST_TAG}" \
+            --body "Automated MCR update check verified a fresh boot-ordered EROFS build and passed all \`pnpm test\` checks for \`mcr.microsoft.com/azurelinux/core:${LATEST_TAG}\` (\`${MANIFEST_DIGEST}\`)." \
+            || gh pr edit "$BRANCH" --title "update: bump Azure Linux 4.0 base image to ${LATEST_TAG}"
