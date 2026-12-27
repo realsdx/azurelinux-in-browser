@@ -5,10 +5,10 @@
   "oci": {
     "registry": "https://mcr.microsoft.com",
     "repository": "azurelinux/core",
-    "tag": "4-2026121602-arm64",
-    "manifestDigest": "sha256:6a0b7b7fbc36aa435ca668830610494cb075507bc070190d06761666b18bd80a",
-    "layerDigest": "sha256:33346f332b3ffd51fd79b7d58bfe0157489020c39689c27cc78202bbc55c06ab",
-    "layerSize": 29625970
+    "tag": "4-2026122201-arm64",
+    "manifestDigest": "sha256:bc1050f738005bb3e429db047a8c9eec2edd6a00539018596058175d3f37a680",
+    "layerDigest": "sha256:ea9c9221f1046fff9cb31cdbc6d36e23a49f528562a1775f996e671e9067b2fb",
+    "layerSize": 29578608
   },
   "bakePackages": [
     "sudo",
